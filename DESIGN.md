@@ -28,6 +28,7 @@ I run a hardened AKS cluster from a private repo. Every setting in it was learne
 **Out of scope** (for v0.1; consumers add these beside the module)
 - User node pools, Windows nodes (impossible anyway: Cilium is Linux-only), node auto-provisioning
 - Private clusters, API server VNet integration, NAT gateway outbound types
+- Flat pod networking (Azure CNI Pod Subnet, pods on VNet addresses). Overlay is fixed: it works in any VNet without address planning and is Microsoft's recommended default. Flat costs VNet address space for every pod and needs a second subnet with rights for the cluster identity; Cilium supports both. **Planned for v0.2**, after a lab test on a real cluster: an optional pod subnet input (empty keeps overlay), so adding it breaks no caller. Flat lets firewalls and NSGs see which pod made a connection
 - Ingress controllers, service mesh, Advanced Container Networking Services
 - Azure Policy add-on, Container Insights, Defender for Containers, ACR
 - Key Vault itself. The module enables the CSI driver; vaults belong to the workloads. A Key Vault alert written against such a vault must exclude `CertificateContactsGet` 403s: every `terraform plan` refreshes the vault, azurerm asks for its certificate contacts, and an identity without certificate rights is refused

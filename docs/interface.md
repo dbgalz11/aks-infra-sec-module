@@ -45,7 +45,7 @@ How to read it:
 | `network` | `object({ pod_cidr = optional(string, "10.244.0.0/16"), service_cidr = optional(string, "10.0.0.0/16"), dns_service_ip = optional(string, "10.0.0.10") })` | `{}` | Each CIDR valid; `dns_service_ip` inside `service_cidr` | AKS's own defaults, written out. Change them when they overlap a network your cluster must reach (peered VNets, on-premises). Create-time only |
 | `outbound_type` | `string` | `"loadBalancer"` | `loadBalancer` or `userDefinedRouting`. **`userDefinedRouting` requires `vnet_subnet_id`** (cross-input) | `loadBalancer` works anywhere: AKS adds a public IP for egress. `userDefinedRouting` sends egress along your subnet's route table (typically to a hub firewall) and creates no public IP. The subnet's route table must already send `0.0.0.0/0` somewhere, and the firewall must allow AKS's required outbound names, or nodes never register |
 
-Fixed, with no input: `network_plugin = "azure"`, `network_plugin_mode = "overlay"`, `network_data_plane = "cilium"`, `network_policy = "cilium"`, `load_balancer_sku = "standard"`. Why Cilium is fixed: [ADR 001](adr/001-secure-by-default.md).
+Fixed, with no input: `network_plugin = "azure"`, `network_plugin_mode = "overlay"`, `network_data_plane = "cilium"`, `network_policy = "cilium"`, `load_balancer_sku = "standard"`. Why Cilium is fixed: [ADR 001](adr/001-secure-by-default.md). Why overlay is fixed: pods use a private range, so any VNet works without planning pod addresses; flat (Azure CNI Pod Subnet) is planned for v0.2 as an optional input ([DESIGN §2](../DESIGN.md)).
 
 ### Optional inputs: identity
 
