@@ -1,0 +1,122 @@
+# Interface
+
+Every input and output of the root module and both submodules, with the reason for each default. This is the contract phase 2 builds and `tests/` checks. Context: [DESIGN.md](../DESIGN.md), [ADR 001](adr/001-secure-by-default.md).
+
+How to read it:
+
+- **Required** inputs have no default. The module can't pick a safe value for you.
+- A validation runs at plan time, so a bad value fails before anything in Azure changes. Validations that read another input need Terraform 1.9.
+- Anything that weakens a protection is an input with a visible value in your code ([ADR 001](adr/001-secure-by-default.md)). Settings that are always on have no input at all.
+
+## Root module
+
+### Required inputs
+
+| Name | Type | Validation | Why it's required |
+| --- | --- | --- | --- |
+| `name` | `string` | 1–63 characters; letters, digits, `-` and `_`; starts and ends with a letter or digit (AKS's rule) | Names are yours, not the module's |
+| `resource_group_name` | `string` | — | The module creates no resource group: it lives where your platform puts it |
+| `location` | `string` | — | The region is yours. The module doesn't read it from the resource group, so a plan never needs a lookup |
+| `kubernetes_version` | `string` | `^1\.[0-9]+(\.[0-9]+)?$`: a minor (`1.36`) or a patch (`1.36.5`) | A default would age into an unsupported version. Pin the minor: AKS takes the newest patch at creation, and nothing upgrades unless this value (or an upgrade channel) changes it. Changing it is an upgrade, one minor at a time |
+| `api_server_authorized_ip_ranges` | `list(string)`, **sensitive** | At least one entry; each a valid CIDR; no `/0` prefix | The API server is public. This list is what keeps it from answering everyone. An empty list in AKS means "no restriction", so the module refuses it rather than let an empty value open the door. Sensitive so plans print `(sensitive value)` instead of your home IP. With `userDefinedRouting`, include the firewall's public IP: nodes reach the API server through it |
+
+### Optional inputs: cluster
+
+| Name | Type | Default | Validation | Why this default |
+| --- | --- | --- | --- | --- |
+| `dns_prefix` | `string` | `null` → `name` | 1–54 characters, letters, digits and `-`, starts and ends with a letter or digit | Usually the same as the name. Create-time only |
+| `sku_tier` | `string` | `"Free"` | `Free`, `Standard` or `Premium` | Free costs nothing and suits labs and tests. Production should pass `Standard` for the uptime SLA (the README says so) |
+| `node_resource_group_name` | `string` | `null` → AKS's `MC_…` name | — | Create-time only. Set it when a policy needs a stable name to exempt or target |
+| `tags` | `map(string)` | `{}` | — | Applied to the cluster **and** the node pool (cluster tags don't reach node pools), and to everything else the module creates |
+| `automatic_upgrade_channel` | `string` | `null` (off) | `null`, `patch`, `stable`, `rapid` or `node-image` | Off, so the version changes only when you change it. `patch` is a sensible opt-in alongside a minor pin |
+| `node_os_upgrade_channel` | `string` | `"NodeImage"` | `None`, `Unmanaged`, `SecurityPatch` or `NodeImage` | AKS's implicit default, written out so the code says what the nodes do: weekly node images with OS security fixes |
+
+### Optional inputs: node pool
+
+| Name | Type | Default | Validation | Why this default |
+| --- | --- | --- | --- | --- |
+| `default_node_pool` | `object({ name = optional(string, "system"), vm_size = optional(string, "Standard_D2as_v6"), node_count = optional(number, 1), os_disk_type = optional(string, "Managed"), os_disk_size_gb = optional(number, 64), max_pods = optional(number, 110), zones = optional(list(string), []), max_surge = optional(string, "10%") })` | `{}` (all field defaults) | `name`: lowercase letter then letters/digits, at most 12, not `tmp`. `node_count` ≥ 1. `os_disk_type`: `Managed` or `Ephemeral`. `os_disk_size_gb` 30–2048 | The system pool. `D2as_v6` (2 vCPU, 8 GiB) is the smallest size proven here; AKS refuses B-series for system pools. One node is the cheapest that works; production wants 3 across zones (the README says so). The OS disk is set explicitly because the default (128 GB Premium for small sizes) **can't be resized after the pool exists**. `max_pods` 110 is upstream Kubernetes' default; with overlay it only caps pods per node. `tmp` is reserved for `temporary_name_for_rotation` |
+
+### Optional inputs: network
+
+| Name | Type | Default | Validation | Why this default |
+| --- | --- | --- | --- | --- |
+| `vnet_subnet_id` | `string` | `null` → AKS creates and manages a VNet in the node resource group | A subnet resource ID | The minimal path needs no network of your own. Pass a subnet to join an existing VNet. With overlay, the subnet holds only node addresses |
+| `network` | `object({ pod_cidr = optional(string, "10.244.0.0/16"), service_cidr = optional(string, "10.0.0.0/16"), dns_service_ip = optional(string, "10.0.0.10") })` | `{}` | Each CIDR valid; `dns_service_ip` inside `service_cidr` | AKS's own defaults, written out. Change them when they overlap a network your cluster must reach (peered VNets, on-premises). Create-time only |
+| `outbound_type` | `string` | `"loadBalancer"` | `loadBalancer` or `userDefinedRouting`. **`userDefinedRouting` requires `vnet_subnet_id`** (cross-input) | `loadBalancer` works anywhere: AKS adds a public IP for egress. `userDefinedRouting` sends egress along your subnet's route table (typically to a hub firewall) and creates no public IP. The subnet's route table must already send `0.0.0.0/0` somewhere, and the firewall must allow AKS's required outbound names, or nodes never register |
+
+Fixed, with no input: `network_plugin = "azure"`, `network_plugin_mode = "overlay"`, `network_data_plane = "cilium"`, `network_policy = "cilium"`, `load_balancer_sku = "standard"`. Why Cilium is fixed: [ADR 001](adr/001-secure-by-default.md).
+
+### Optional inputs: identity
+
+| Name | Type | Default | Validation | Why this default |
+| --- | --- | --- | --- | --- |
+| `cluster_identity_id` | `string` | `null` → the module creates a user-assigned identity | A user-assigned identity resource ID | **Recommended: pass your own** (DESIGN §6 Q1). Then it exists, with its subnet rights, before the cluster, and whoever runs this module needs no rights on the network. Your identity needs `subnets/read` and `subnets/join/action` on the node subnet; with a route table in another resource group, also `routeTables/routes/read` and `write` (Microsoft Learn, "AKS service permissions reference"). The module grants it nothing |
+| `cluster_identity_subnet_role` | `string` | `"Network Contributor"` | A built-in role name, or a role definition ID starting with `/` | Used only when the module creates the identity **and** `vnet_subnet_id` is set: the role it grants on that one subnet. Network Contributor is what Microsoft documents; it can do more than AKS needs, so pass a custom role holding just the actions above if you have one. Granting needs `roleAssignments/write` on the subnet. Microsoft notes a new grant can take time to reach AKS, so a first create may fail and succeed on re-apply; BYO avoids that |
+
+Created identities live in `resource_group_name`. Remember that anyone with Contributor there can add a federated credential to them and act as them.
+
+### Optional inputs: add-ons, logs, alerts, access
+
+| Name | Type | Default | Validation | Why this default |
+| --- | --- | --- | --- | --- |
+| `key_vault_secrets_provider` | `object({ enabled = optional(bool, true), secret_rotation_enabled = optional(bool, true), secret_rotation_interval = optional(string, "2m") })` | `{}` (on, rotation every 2 minutes) | Interval matches `^[0-9]+[sm]$` | **Default on, switchable.** Pods mount secrets as files with no secret of their own (via workload identity). 2 minutes is AKS's default, written out: a new secret version showed in the file in under 2 minutes in testing. AKS also attaches an identity for this add-on to the nodes: grant it nothing (output below) |
+| `diagnostic_settings` | `object({ log_analytics_workspace_id = string, name = optional(string, "aks-control-plane"), categories = optional(list(string), ["kube-audit-admin", "guard"]) })` | `null` (no logs sent) | Workspace ID shaped like a Log Analytics workspace resource ID; `categories` not empty; **never `kube-audit`** | **Off unless passed:** the module can't invent a workspace. `kube-audit-admin` records every change (create, update, patch, delete, exec) with who did it; `guard` records Entra sign-ins and Azure RBAC decisions. `kube-audit` adds every read and is the expensive one, so the module refuses it; if you truly need reads, add your own diagnostic setting beside the module. Always sent to resource-specific tables (`AKSAuditAdmin`, `AKSControlPlane`). **Cost warning:** `kube-audit-admin` arrives at about 38 MB/hour on an idle one-node cluster, mostly lease renewals and AKS re-patching its own add-ons. Put [`modules/workspace-audit-filter`](#modulesworkspace-audit-filter) on the workspace first (about 0.6 MB/hour after it) |
+| `security_alerts` | `object({ action_group_id = string, evaluation_frequency = optional(string, "PT15M"), window_duration = optional(string, "PT30M"), mute_duration = optional(string, "PT30M") })` | `null` (no alerts) | Action group ID shaped like one. **Requires `diagnostic_settings` with `kube-audit-admin`** (cross-input): without it the alerts would watch an empty table | **Off unless passed.** Two log search alerts on the diagnostic workspace: **(1)** exec, attach or port-forward into a pod (WebSocket `kubectl exec` is audited as verb `create`, so `kube-audit-admin` sees it); **(2)** a Role, ClusterRole or binding created, changed or deleted, refused attempts included, by anyone except `system:*`, `aksService` and `masterclient` (AKS's own clients patch RBAC objects about 12 times a minute). The rhythm (look back 30 minutes every 15, then mute 30) covers logs arriving 5–10 minutes late without emailing twice. A GitOps controller is a `system:serviceaccount:` user, so its RBAC changes are excluded too |
+| `cluster_admin_group_ids` | `list(string)` | `[]` | Each a GUID | **Off unless passed.** Each group gets **Azure Kubernetes Service RBAC Cluster Admin** at cluster scope, judged by the Azure RBAC webhook and visible on the cluster's IAM page. **Not** AKS's `admin_group_object_ids`, which the module never sets: that creates a `cluster-admin` binding only `kubectl` can see. Not sensitive: Terraform can't loop over sensitive values, and an object ID grants nothing by itself |
+
+### Outputs
+
+| Name | Sensitive | What it is |
+| --- | --- | --- |
+| `id` | no | Cluster resource ID |
+| `name` | no | Cluster name |
+| `fqdn` | no | The public API server's name; answers only the authorized ranges |
+| `node_resource_group` | no | The resource group AKS created and owns |
+| `oidc_issuer_url` | **yes** | The issuer `modules/workload-identity` trusts. It contains the tenant ID |
+| `kubelet_identity` | no | `{ object_id, client_id }`. For grants like `AcrPull`. Any pod that reaches IMDS gets this identity's token, which is why `manifests/` closes IMDS to pods |
+| `cluster_identity` | no | `{ id, principal_id }` of the identity in use, passed or created |
+| `key_vault_secrets_provider_identity` | no | `{ object_id, client_id }` of the add-on's node identity, or `null` when off. Shown so you can confirm it holds **no** role: workloads use workload identity instead |
+| `diagnostic_setting_id` | no | `null` when off |
+| `security_alert_ids` | no | Map of alert name → ID; empty when off |
+
+**No `kube_config` or `kube_admin_config` output, on purpose.** Local accounts are off, so there's no admin credential to give. People run `az aks get-credentials` and sign in with Entra.
+
+## modules/workload-identity
+
+One user-assigned identity that pods in named service accounts act as, through workload identity.
+
+| Name | Type | Default | Validation | Why |
+| --- | --- | --- | --- | --- |
+| `name` | `string` | required | 3–128 characters | The identity's name |
+| `resource_group_name` | `string` | required | — | Where the identity lives. Contributor there can add credentials to it |
+| `location` | `string` | required | — | — |
+| `oidc_issuer_url` | `string`, **sensitive** | required | Starts with `https://` | The cluster's issuer (root output). Contains the tenant ID. Changes when the cluster is rebuilt, so keep this module in the same configuration as the cluster |
+| `service_accounts` | `list(object({ namespace = string, name = string }))` | required | 1–20 entries (Entra's limit per identity); Kubernetes name rules | One federated credential each, subject `system:serviceaccount:<namespace>:<name>`. Entra accepts a token only when issuer, subject and audience all match exactly. Another service account, or the same names on another cluster, gets nothing |
+| `audience` | `string` | `"api://AzureADTokenExchange"` | — | The audience Entra expects for workload identity |
+| `tags` | `map(string)` | `{}` | — | — |
+
+**Outputs:** `id`, `principal_id`, `client_id` (**sensitive**, goes in the service account's `azure.workload.identity/client-id` annotation), `federated_credential_ids`.
+
+**No role assignments, on purpose.** Only the caller knows what the identity should reach and at which scope. Grant the narrowest role on the narrowest scope (for example Key Vault Secrets User on one vault).
+
+## modules/workspace-audit-filter
+
+A `WorkspaceTransforms` data collection rule that filters `AKSAuditAdmin` before it's stored, billed or counted against a daily cap.
+
+| Name | Type | Default | Validation | Why |
+| --- | --- | --- | --- | --- |
+| `name` | `string` | required | — | — |
+| `resource_group_name` | `string` | required | — | — |
+| `location` | `string` | required | — | Must be the workspace's region |
+| `log_analytics_workspace_id` | `string` | required | Workspace resource ID shape | The destination. Build it from names (`/subscriptions/…/workspaces/<name>`) when the workspace is in the same configuration: the rule needs the workspace's ID and the workspace needs the rule's, so referencing both resources makes a cycle |
+| `platform_users` | `list(string)` | `["aksService", "masterclient"]` | — | AKS's own control-plane clients. Together with non-service-account `system:*` users and `kube-system` service accounts, they're "the platform" |
+| `tags` | `map(string)` | `{}` | — | — |
+
+**What the filter does:** drops lease renewals; drops everything else the platform does to itself, **except** exec/attach/port-forward and RBAC changes, which it keeps without request and response bodies (who, what, when is enough); keeps everything people and workload service accounts do, with bodies. Measured: about 1,675 rows and 3.2 MB per 5 minutes in, about 61 rows and 51 KB stored.
+
+**Written in the KQL subset transformations accept:** `iif`, not `iff`; `!startswith`, not `not()`; `parse_json('null')`, not dynamic literals. Azure rejects anything else with only `InvalidPayload`, and a dry run in Logs proves the logic, not the syntax. `terraform test` checks the query file for the unsupported forms.
+
+**Outputs:** `data_collection_rule_id`, `transform_kql` (the query, for workspaces that already have a workspace rule).
+
+**The caller attaches it.** The link is the workspace's own `data_collection_rule_id` property, which belongs to whoever owns the workspace, and a workspace has **one** workspace rule. If yours already has one, add `transform_kql` as another `data_flow` in it instead of using this module. Let it take effect (Microsoft states up to 30 minutes) before turning `kube-audit-admin` on.
