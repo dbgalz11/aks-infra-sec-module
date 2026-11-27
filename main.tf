@@ -1,0 +1,169 @@
+# An AKS cluster that is secure the moment it exists (docs/adr/001-secure-by-default.md).
+#
+# This module creates Azure resources only. Two protections live inside the cluster
+# and ship as YAML: apply them right after the cluster, before any workload:
+#
+#   kubectl apply -f manifests/
+#
+# (docs/adr/002-in-cluster-objects-outside-terraform.md)
+
+locals {
+  create_cluster_identity = var.cluster_identity_id == null
+
+  cluster_identity_id = local.create_cluster_identity ? azurerm_user_assigned_identity.cluster[0].id : var.cluster_identity_id
+
+  # The name allows '_' and 63 characters; a DNS prefix allows neither.
+  dns_prefix = coalesce(var.dns_prefix, trim(substr(replace(var.name, "_", "-"), 0, 54), "-"))
+}
+
+# The tenant Terraform runs in: AKS's Entra integration needs it.
+data "azurerm_client_config" "current" {}
+
+resource "azurerm_kubernetes_cluster" "this" {
+  # Out of scope for v0.1 (DESIGN.md §2), or the caller's choice through an input:
+  #checkov:skip=CKV_AZURE_115:Public API server, limited by the required authorized IP ranges. Private clusters are out of scope for v0.1.
+  #checkov:skip=CKV_AZURE_116:The Azure Policy add-on is out of scope for v0.1.
+  #checkov:skip=CKV_AZURE_4:Container Insights is out of scope for v0.1. Control plane audit logs go through diagnostic_settings.
+  #checkov:skip=CKV_AZURE_117:Disk encryption with a customer-managed key needs a Key Vault the module doesn't own. Platform-managed encryption applies.
+  #checkov:skip=CKV_AZURE_227:Encryption at host needs a subscription feature registration first; out of scope for v0.1.
+  #checkov:skip=CKV_AZURE_170:sku_tier is an input; Free is the default for labs and tests, Standard is recommended for production.
+  #checkov:skip=CKV_AZURE_171:automatic_upgrade_channel is an input, off by default so the version changes only when the caller changes it.
+  #checkov:skip=CKV_AZURE_226:os_disk_type is an input; many small VM sizes, the default included, have no ephemeral OS disk.
+  #checkov:skip=CKV_AZURE_232:One system pool in v0.1; user pools are added beside the module.
+  # False positives when checkov scans an example and can't resolve values passed
+  # through the module (the root module passes both):
+  #checkov:skip=CKV_AZURE_6:Authorized ranges are required; an empty list or /0 is refused at plan time (variables.tf, tests/refusals.tftest.hcl).
+  #checkov:skip=CKV_AZURE_168:max_pods defaults to 110 (variables.tf).
+
+  name                = var.name
+  location            = var.location
+  resource_group_name = var.resource_group_name
+  dns_prefix          = local.dns_prefix
+  node_resource_group = var.node_resource_group_name
+  sku_tier            = var.sku_tier
+  tags                = var.tags
+
+  # Nothing upgrades unless this value or an upgrade channel changes it.
+  kubernetes_version        = var.kubernetes_version
+  automatic_upgrade_channel = var.automatic_upgrade_channel
+  node_os_upgrade_channel   = var.node_os_upgrade_channel
+
+  # ---- sign-in: Entra only, authorized by Azure RBAC (always on)
+
+  # Kubernetes RBAC stays on: AKS's own components are authorized by it.
+  role_based_access_control_enabled = true
+
+  # No admin certificate. With local accounts on, AKS hands out a certificate in
+  # system:masters, valid for about two years, that skips Entra and every RBAC check.
+  # Starting with them off means one never exists.
+  local_account_disabled = true
+
+  # People sign in with Entra ID (kubectl gets a token through kubelogin), and the
+  # Azure RBAC webhook checks each request against Azure role assignments.
+  # admin_group_object_ids is never set: it would create a cluster-admin binding that
+  # only kubectl can see. Admin access is a role assignment instead (access.tf).
+  # Entra integration can't be turned off once on.
+  azure_active_directory_role_based_access_control {
+    azure_rbac_enabled = true
+    tenant_id          = sensitive(data.azurerm_client_config.current.tenant_id)
+  }
+
+  # ---- pods reach Azure as their own identity (always on)
+
+  # Publishes the keys Entra uses to trust tokens the cluster gives to pods. Can't be
+  # turned off once on.
+  oidc_issuer_enabled = true
+
+  # The webhook that gives labelled pods a token for Entra and the AZURE_* variables
+  # an Azure SDK reads to exchange it.
+  workload_identity_enabled = true
+
+  # Default on, switchable: pods mount Key Vault secrets as files, fetched as the
+  # pod's own workload identity. AKS also attaches an identity for this add-on to the
+  # nodes; grant it nothing (see the key_vault_secrets_provider_identity output).
+  dynamic "key_vault_secrets_provider" {
+    for_each = var.key_vault_secrets_provider.enabled ? [1] : []
+    content {
+      secret_rotation_enabled  = var.key_vault_secrets_provider.secret_rotation_enabled
+      secret_rotation_interval = var.key_vault_secrets_provider.secret_rotation_interval
+    }
+  }
+
+  # ---- who the cluster acts as in Azure
+
+  # User-assigned, never system-assigned: a system-assigned identity can't be granted
+  # anything before the cluster exists, and isn't supported on your own subnet with a
+  # route table.
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [local.cluster_identity_id]
+  }
+
+  # ---- nodes
+
+  default_node_pool {
+    name = var.default_node_pool.name
+    # Same version as the control plane: a pool can't run ahead of it.
+    orchestrator_version = var.kubernetes_version
+    vm_size              = var.default_node_pool.vm_size
+    node_count           = var.default_node_pool.node_count
+    vnet_subnet_id       = var.vnet_subnet_id
+    zones                = length(var.default_node_pool.zones) > 0 ? var.default_node_pool.zones : null
+
+    # Set explicitly: the default can be a 128 GB Premium disk, and the size can't be
+    # changed once the pool exists.
+    os_disk_type    = var.default_node_pool.os_disk_type
+    os_disk_size_gb = var.default_node_pool.os_disk_size_gb
+
+    # With overlay, pods don't use VNet addresses, so this only caps pods per node.
+    max_pods = var.default_node_pool.max_pods
+
+    # When a change needs new nodes, AKS replaces the pool through a temporary one
+    # instead of the change failing.
+    temporary_name_for_rotation = "tmp"
+
+    # Cluster tags don't reach node pools.
+    tags = var.tags
+
+    upgrade_settings {
+      max_surge = var.default_node_pool.max_surge
+    }
+  }
+
+  # Nodes come only from the pool above. Auto would turn on node auto-provisioning,
+  # which creates VMs on demand (out of scope for v0.1).
+  node_provisioning_profile {
+    mode = "Manual"
+  }
+
+  # ---- network (plugin, mode, data plane and policy fixed: docs/interface.md)
+
+  network_profile {
+    # Overlay: pods get addresses from pod_cidr, a private range outside the VNet.
+    # Traffic leaving the cluster takes the node's address.
+    network_plugin      = "azure"
+    network_plugin_mode = "overlay"
+
+    # Cilium moves the packets with eBPF and enforces network policy (the default
+    # engine accepts a NetworkPolicy and ignores it). Set at creation: changing it
+    # later is one-way, and azurerm plans none -> cilium as a cluster replacement.
+    # Linux nodes only.
+    network_data_plane = "cilium"
+    network_policy     = "cilium"
+
+    pod_cidr       = var.network.pod_cidr
+    service_cidr   = var.network.service_cidr
+    dns_service_ip = var.network.dns_service_ip
+
+    outbound_type     = var.outbound_type
+    load_balancer_sku = "standard"
+  }
+
+  # The API server is public and answers only these ranges (never empty: variables.tf).
+  api_server_access_profile {
+    authorized_ip_ranges = var.api_server_authorized_ip_ranges
+  }
+
+  # A module-created identity must hold its subnet role before AKS checks the subnet.
+  depends_on = [azurerm_role_assignment.cluster_subnet]
+}

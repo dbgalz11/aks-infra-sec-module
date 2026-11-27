@@ -1,0 +1,40 @@
+// Ingestion-time filter for AKSAuditAdmin (the kube-audit-admin category). Azure
+// runs it on each row before the row is stored, billed or counted against the
+// workspace's daily cap.
+//
+// Why: on an idle one-node cluster about 38 MB an hour arrives. Most rows are lease
+// renewals; most bytes are AKS re-applying its own add-ons with full object bodies.
+//
+// Kept, with request and response bodies: everything people and workload service
+// accounts do (any service account outside kube-system).
+// Kept from the platform too, without bodies: pod exec / attach / port-forward and
+// any change to a Role, ClusterRole or binding. Who, what and when is enough there.
+// Dropped: lease renewals, and everything else the platform does to itself.
+//
+// "Platform" means: the users in platform_users (AKS's control-plane clients by
+// default), Kubernetes' own components (system:* users that aren't service
+// accounts, nodes included) and service accounts in kube-system.
+//
+// Transformations accept only a subset of KQL, and Azure rejects anything else with
+// a bare InvalidPayload. So: iif, never iff; "!startswith", never not(); and
+// parse_json('null'), never a dynamic literal. Dynamic columns are read through
+// parse_json(tostring(...)), which works whether they arrive as dynamic or text.
+// Helper columns start with "f" and are dropped at the end, because the output must
+// match the table's own columns.
+//
+// Lines starting with // are removed before the query is sent. To try the logic in
+// the workspace's Logs page, replace "source" with AKSAuditAdmin (that proves the
+// logic, not that a transformation accepts the syntax).
+source
+| extend fUser = tostring(parse_json(tostring(User)).username),
+    fResource = tostring(parse_json(tostring(ObjectRef)).resource),
+    fSubresource = tostring(parse_json(tostring(ObjectRef)).subresource)
+| extend fPlatform = fUser in (${platform_users})
+    or (fUser startswith "system:" and fUser !startswith "system:serviceaccount:")
+    or fUser startswith "system:serviceaccount:kube-system:"
+| extend fSecurity = (fResource == "pods" and fSubresource in ("exec", "attach", "portforward"))
+    or fResource in ("roles", "rolebindings", "clusterroles", "clusterrolebindings")
+| where fResource != "leases" and (fPlatform == false or fSecurity)
+| extend RequestObject = iif(fPlatform, parse_json("null"), RequestObject),
+    ResponseObject = iif(fPlatform, parse_json("null"), ResponseObject)
+| project-away fUser, fResource, fSubresource, fPlatform, fSecurity

@@ -1,0 +1,23 @@
+# Terraform working files and state: never committed
+.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+crash.*.log
+*.tfplan
+
+# Variable files hold real values; only the .example files are committed
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
+
+# A module doesn't pin its callers' providers, so no lock file is committed
+.terraform.lock.hcl
+
+# Local overrides
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+.DS_Store

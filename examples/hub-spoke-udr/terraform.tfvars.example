@@ -1,0 +1,8 @@
+# Copy to terraform.tfvars (git-ignored) and fill in. All values below are placeholders.
+kubernetes_version         = "1.36"
+admin_ip_ranges            = ["203.0.113.10/32"]
+firewall_private_ip        = "10.0.1.4"
+firewall_public_ip         = "198.51.100.20"
+log_analytics_workspace_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-hub/providers/Microsoft.OperationalInsights/workspaces/log-hub"
+action_group_id            = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-hub/providers/Microsoft.Insights/actionGroups/ag-hub-alerts"
+# cluster_admin_group_ids  = ["00000000-0000-0000-0000-000000000000"]

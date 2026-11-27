@@ -1,0 +1,17 @@
+// Someone opened a shell in a pod (exec), attached to one, or port-forwarded into
+// one. Each gives direct access to whatever the pod holds, including the token of
+// the workload identity it runs as.
+//
+// No verb filter: kube-audit-admin records only changes, and kubectl's WebSocket
+// exec is recorded as verb "create", so every row here is a real session or attempt.
+// Refused attempts are included (Code 403).
+AKSAuditAdmin
+| where tostring(ObjectRef.resource) == "pods"
+    and tostring(ObjectRef.subresource) in ("exec", "attach", "portforward")
+| project TimeGenerated,
+    Username = tostring(User.username),
+    Action = tostring(ObjectRef.subresource),
+    Namespace = tostring(ObjectRef.namespace),
+    Pod = tostring(ObjectRef.name),
+    Code = toint(ResponseStatus.code),
+    SourceIps

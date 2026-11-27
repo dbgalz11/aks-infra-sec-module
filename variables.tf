@@ -1,0 +1,324 @@
+# Inputs, in the order docs/interface.md lists them. Each validation runs at plan
+# time, so a bad value fails before anything in Azure changes.
+
+# ---------------------------------------------------------------- required
+
+variable "name" {
+  description = "Cluster name. 1-63 characters: letters, digits, '-' and '_', starting and ending with a letter or digit."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[a-zA-Z0-9]([a-zA-Z0-9_-]{0,61}[a-zA-Z0-9])?$", var.name))
+    error_message = "name must be 1-63 characters of letters, digits, '-' and '_', and start and end with a letter or digit."
+  }
+}
+
+variable "resource_group_name" {
+  description = "Existing resource group the cluster (and any identity the module creates) goes in. The module creates no resource group."
+  type        = string
+}
+
+variable "location" {
+  description = "Azure region for the cluster and everything the module creates."
+  type        = string
+}
+
+variable "kubernetes_version" {
+  description = "Kubernetes version: a minor (1.36) or a patch (1.36.5). Pin the minor; changing it is an upgrade, one minor at a time."
+  type        = string
+
+  validation {
+    condition     = can(regex("^1\\.[0-9]+(\\.[0-9]+)?$", var.kubernetes_version))
+    error_message = "kubernetes_version must look like 1.36 or 1.36.5."
+  }
+}
+
+variable "api_server_authorized_ip_ranges" {
+  description = "CIDR ranges the public API server answers. At least one; no /0. With userDefinedRouting, include the firewall's public IP."
+  type        = list(string)
+  # Plans print "(sensitive value)" instead of the caller's own IP addresses.
+  sensitive = true
+
+  # AKS reads an empty list as "no restriction", so empty is refused rather than
+  # allowed to open the API server to everyone.
+  validation {
+    condition     = length(var.api_server_authorized_ip_ranges) > 0
+    error_message = "api_server_authorized_ip_ranges needs at least one range: an empty list leaves the API server open to the internet."
+  }
+
+  validation {
+    condition = alltrue([
+      for r in var.api_server_authorized_ip_ranges : can(cidrhost(r, 0)) && !endswith(r, "/0")
+    ])
+    error_message = "Each authorized range must be a CIDR with a prefix (for example 203.0.113.10/32), and none may be /0."
+  }
+}
+
+# ---------------------------------------------------------------- cluster
+
+variable "dns_prefix" {
+  description = "DNS prefix for the API server's name. Defaults to the name ('_' becomes '-', cut to 54 characters). Create-time only."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.dns_prefix == null ? true : can(regex("^[a-zA-Z0-9]([a-zA-Z0-9-]{0,52}[a-zA-Z0-9])?$", var.dns_prefix))
+    error_message = "dns_prefix must be 1-54 characters of letters, digits and '-', and start and end with a letter or digit."
+  }
+}
+
+variable "sku_tier" {
+  description = "Control plane tier: Free (no SLA), Standard (uptime SLA, recommended for production) or Premium."
+  type        = string
+  default     = "Free"
+
+  validation {
+    condition     = contains(["Free", "Standard", "Premium"], var.sku_tier)
+    error_message = "sku_tier must be Free, Standard or Premium."
+  }
+}
+
+variable "node_resource_group_name" {
+  description = "Name of the resource group AKS creates for nodes. Defaults to AKS's MC_... name. Create-time only."
+  type        = string
+  default     = null
+}
+
+variable "tags" {
+  description = "Tags for the cluster, its node pool (cluster tags don't reach node pools) and everything else the module creates."
+  type        = map(string)
+  default     = {}
+  nullable    = false
+}
+
+variable "automatic_upgrade_channel" {
+  description = "Kubernetes version upgrade channel: null (off), patch, stable, rapid or node-image."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.automatic_upgrade_channel == null ? true : contains(["patch", "stable", "rapid", "node-image"], var.automatic_upgrade_channel)
+    error_message = "automatic_upgrade_channel must be null, patch, stable, rapid or node-image."
+  }
+}
+
+variable "node_os_upgrade_channel" {
+  description = "Node OS update channel: None, Unmanaged, SecurityPatch or NodeImage."
+  type        = string
+  default     = "NodeImage"
+
+  validation {
+    condition     = contains(["None", "Unmanaged", "SecurityPatch", "NodeImage"], var.node_os_upgrade_channel)
+    error_message = "node_os_upgrade_channel must be None, Unmanaged, SecurityPatch or NodeImage."
+  }
+}
+
+# ---------------------------------------------------------------- node pool
+
+variable "default_node_pool" {
+  description = "The system node pool. Every field is optional; see docs/interface.md for why each default is what it is."
+  type = object({
+    name            = optional(string, "system")
+    vm_size         = optional(string, "Standard_D2as_v6")
+    node_count      = optional(number, 1)
+    os_disk_type    = optional(string, "Managed")
+    os_disk_size_gb = optional(number, 64)
+    max_pods        = optional(number, 110)
+    zones           = optional(list(string), [])
+    max_surge       = optional(string, "10%")
+  })
+  default  = {}
+  nullable = false
+
+  validation {
+    # "tmp" is the name AKS uses for the temporary pool during a rotation.
+    condition     = can(regex("^[a-z][a-z0-9]{0,11}$", var.default_node_pool.name)) && var.default_node_pool.name != "tmp"
+    error_message = "default_node_pool.name must be a lowercase letter followed by up to 11 lowercase letters or digits, and not 'tmp'."
+  }
+
+  validation {
+    condition     = var.default_node_pool.node_count >= 1
+    error_message = "default_node_pool.node_count must be at least 1."
+  }
+
+  validation {
+    condition     = contains(["Managed", "Ephemeral"], var.default_node_pool.os_disk_type)
+    error_message = "default_node_pool.os_disk_type must be Managed or Ephemeral."
+  }
+
+  validation {
+    condition     = var.default_node_pool.os_disk_size_gb >= 30 && var.default_node_pool.os_disk_size_gb <= 2048
+    error_message = "default_node_pool.os_disk_size_gb must be between 30 and 2048."
+  }
+}
+
+# ---------------------------------------------------------------- network
+
+variable "vnet_subnet_id" {
+  description = "Subnet for the nodes. Null lets AKS create and manage a VNet. With overlay the subnet holds only node addresses."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.vnet_subnet_id == null ? true : can(regex("(?i)^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft\\.Network/virtualNetworks/[^/]+/subnets/[^/]+$", var.vnet_subnet_id))
+    error_message = "vnet_subnet_id must be a subnet resource ID (/subscriptions/.../virtualNetworks/<vnet>/subnets/<subnet>)."
+  }
+}
+
+variable "network" {
+  description = "Pod and service address ranges (AKS's defaults, written out). Change them if they overlap a network the cluster must reach. Create-time only."
+  type = object({
+    pod_cidr       = optional(string, "10.244.0.0/16")
+    service_cidr   = optional(string, "10.0.0.0/16")
+    dns_service_ip = optional(string, "10.0.0.10")
+  })
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = can(cidrhost(var.network.pod_cidr, 0)) && can(cidrhost(var.network.service_cidr, 0))
+    error_message = "network.pod_cidr and network.service_cidr must be valid CIDR ranges."
+  }
+
+  # cidrsubnet(x, 0, 0) returns the network address of x, so the two sides match
+  # only when the DNS IP falls inside the service range.
+  validation {
+    condition = can(cidrhost(var.network.service_cidr, 0)) ? (
+      try(
+        cidrsubnet("${var.network.dns_service_ip}/${split("/", var.network.service_cidr)[1]}", 0, 0) == cidrsubnet(var.network.service_cidr, 0, 0),
+        false
+      )
+    ) : false
+    error_message = "network.dns_service_ip must be an address inside network.service_cidr."
+  }
+}
+
+variable "outbound_type" {
+  description = "How nodes reach the internet: loadBalancer (AKS adds a public IP) or userDefinedRouting (the subnet's route table, usually to a firewall)."
+  type        = string
+  default     = "loadBalancer"
+
+  validation {
+    condition     = contains(["loadBalancer", "userDefinedRouting"], var.outbound_type)
+    error_message = "outbound_type must be loadBalancer or userDefinedRouting."
+  }
+
+  # Cross-input (Terraform 1.9): without your own subnet there's no route table to follow.
+  validation {
+    condition     = var.outbound_type != "userDefinedRouting" || var.vnet_subnet_id != null
+    error_message = "outbound_type = userDefinedRouting needs vnet_subnet_id: egress follows that subnet's route table."
+  }
+}
+
+# ---------------------------------------------------------------- identity
+
+variable "cluster_identity_id" {
+  description = "Recommended: your own user-assigned identity for the cluster, with its subnet rights already in place. Null makes the module create one."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.cluster_identity_id == null ? true : can(regex("(?i)^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft\\.ManagedIdentity/userAssignedIdentities/[^/]+$", var.cluster_identity_id))
+    error_message = "cluster_identity_id must be a user-assigned identity resource ID."
+  }
+}
+
+variable "cluster_identity_subnet_role" {
+  description = "Role the module grants its own identity on vnet_subnet_id (only when it creates the identity and a subnet is passed). A built-in role name, or a role definition ID starting with '/'."
+  type        = string
+  default     = "Network Contributor"
+  nullable    = false
+
+  validation {
+    condition     = length(trimspace(var.cluster_identity_subnet_role)) > 0
+    error_message = "cluster_identity_subnet_role must be a role name or a role definition ID."
+  }
+}
+
+# ---------------------------------------------------------------- add-ons, logs, alerts, access
+
+variable "key_vault_secrets_provider" {
+  description = "Key Vault secrets provider (CSI driver). On by default, rotation every 2 minutes. Set enabled = false to switch it off."
+  type = object({
+    enabled                  = optional(bool, true)
+    secret_rotation_enabled  = optional(bool, true)
+    secret_rotation_interval = optional(string, "2m")
+  })
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = can(regex("^[0-9]+[sm]$", var.key_vault_secrets_provider.secret_rotation_interval))
+    error_message = "key_vault_secrets_provider.secret_rotation_interval must look like 2m or 120s."
+  }
+}
+
+variable "diagnostic_settings" {
+  description = "Send control plane logs to a Log Analytics workspace. Null sends nothing. kube-audit is refused (it logs every read). Put modules/workspace-audit-filter on the workspace first."
+  type = object({
+    log_analytics_workspace_id = string
+    name                       = optional(string, "aks-control-plane")
+    categories                 = optional(list(string), ["kube-audit-admin", "guard"])
+  })
+  default = null
+
+  validation {
+    condition     = var.diagnostic_settings == null ? true : can(regex("(?i)^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft\\.OperationalInsights/workspaces/[^/]+$", var.diagnostic_settings.log_analytics_workspace_id))
+    error_message = "diagnostic_settings.log_analytics_workspace_id must be a Log Analytics workspace resource ID."
+  }
+
+  validation {
+    condition     = var.diagnostic_settings == null ? true : length(var.diagnostic_settings.categories) > 0
+    error_message = "diagnostic_settings.categories can't be empty."
+  }
+
+  validation {
+    condition     = var.diagnostic_settings == null ? true : !contains(var.diagnostic_settings.categories, "kube-audit")
+    error_message = "kube-audit logs every read and is the expensive category; the module refuses it. kube-audit-admin records every change. Add your own diagnostic setting if you truly need reads."
+  }
+}
+
+variable "security_alerts" {
+  description = "Two log search alerts (exec/attach/port-forward, RBAC changes) to an action group. Null creates none. Needs diagnostic_settings with kube-audit-admin."
+  type = object({
+    action_group_id      = string
+    evaluation_frequency = optional(string, "PT15M")
+    window_duration      = optional(string, "PT30M")
+    mute_duration        = optional(string, "PT30M")
+  })
+  default = null
+
+  validation {
+    condition     = var.security_alerts == null ? true : can(regex("(?i)^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft\\.Insights/actionGroups/[^/]+$", var.security_alerts.action_group_id))
+    error_message = "security_alerts.action_group_id must be an action group resource ID."
+  }
+
+  validation {
+    condition = var.security_alerts == null ? true : alltrue([
+      for d in [var.security_alerts.evaluation_frequency, var.security_alerts.window_duration, var.security_alerts.mute_duration] :
+      can(regex("^P(T[0-9]+[MH]|[0-9]+D)$", d))
+    ])
+    error_message = "security_alerts durations must be ISO 8601, for example PT15M, PT1H or P1D."
+  }
+
+  # Cross-input (Terraform 1.9): the alerts read AKSAuditAdmin, which only
+  # kube-audit-admin fills. Without it they would watch an empty table.
+  validation {
+    condition = var.security_alerts == null ? true : (
+      var.diagnostic_settings == null ? false : contains(var.diagnostic_settings.categories, "kube-audit-admin")
+    )
+    error_message = "security_alerts needs diagnostic_settings with the kube-audit-admin category: the alerts query AKSAuditAdmin."
+  }
+}
+
+variable "cluster_admin_group_ids" {
+  description = "Entra group object IDs that get Azure Kubernetes Service RBAC Cluster Admin on the cluster. Must be known at plan time."
+  type        = list(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition     = alltrue([for g in var.cluster_admin_group_ids : can(regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", g))])
+    error_message = "Each cluster_admin_group_ids entry must be a GUID (an Entra group object ID)."
+  }
+}

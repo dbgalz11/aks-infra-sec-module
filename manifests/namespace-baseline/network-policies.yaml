@@ -1,0 +1,54 @@
+# A baseline for one workload namespace. No namespace is set here: apply it into
+# each namespace you create, then add allow rules for what that namespace serves.
+#
+#   kubectl apply -n <namespace> -f manifests/namespace-baseline/
+#
+# (kubectl apply -f manifests/ doesn't read subfolders, so this isn't applied there.)
+#
+# Once a pod is selected by a policy of a given type, everything of that type not
+# allowed by some policy is denied. Cilium enforces these.
+---
+# Ingress: nothing. Add a policy allowing what this namespace serves.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: baseline-deny-ingress
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+---
+# Egress: DNS to the cluster's CoreDNS, and HTTPS out (Entra for the workload
+# identity token exchange, Key Vault, and other Azure APIs). IMDS is cut out here as
+# well as cluster-wide (../deny-imds.yaml), so this namespace stays closed even if
+# the cluster-wide rule is ever removed. Narrow 0.0.0.0/0 if you know the
+# destinations; with userDefinedRouting the firewall decides what's behind it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: baseline-egress-dns-https
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 169.254.169.254/32
+      ports:
+        - protocol: TCP
+          port: 443

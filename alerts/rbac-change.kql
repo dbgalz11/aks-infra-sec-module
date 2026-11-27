@@ -1,0 +1,21 @@
+// A Role, ClusterRole, RoleBinding or ClusterRoleBinding was created, changed or
+// deleted. Writing a binding is the in-cluster way to grant yourself access; with
+// Azure RBAC for people, these objects should rarely change.
+//
+// Excluded: system:* users (Kubernetes' own components and every service account,
+// GitOps controllers included) and aksService / masterclient, AKS's control-plane
+// clients, which patch RBAC objects about 12 times a minute.
+// Refused attempts are included (Code 403): trying is a signal too.
+AKSAuditAdmin
+| where tostring(ObjectRef.apiGroup) == "rbac.authorization.k8s.io"
+    and tostring(ObjectRef.resource) in ("roles", "rolebindings", "clusterroles", "clusterrolebindings")
+    and Verb in ("create", "update", "patch", "delete", "deletecollection")
+| extend Username = tostring(User.username)
+| where Username !startswith "system:" and Username !in ("aksService", "masterclient")
+| project TimeGenerated,
+    Username,
+    Verb,
+    Kind = tostring(ObjectRef.resource),
+    Namespace = tostring(ObjectRef.namespace),
+    Name = tostring(ObjectRef.name),
+    Code = toint(ResponseStatus.code)

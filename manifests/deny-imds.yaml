@@ -1,0 +1,39 @@
+# Pods outside kube-system can't reach the node's metadata endpoint (IMDS,
+# 169.254.169.254). Apply right after the cluster exists, before any workload:
+#
+#   kubectl apply -f manifests/
+#
+# Why: IMDS gives a token for every managed identity attached to the node (the
+# kubelet identity, the Key Vault add-on identity) to anything that can reach it,
+# with no credential. A pod's traffic leaves through the node, so IMDS can't tell a
+# pod from the kubelet. Whatever role the kubelet identity holds (AcrPull, for
+# example), every pod would hold too. Workloads use workload identity instead,
+# which never touches IMDS.
+#
+# How:
+# - Cluster-wide, so a new namespace is covered from its first pod.
+# - kube-system is left out: AKS's own pods live there, and some need IMDS.
+# - hostNetwork pods aren't Cilium endpoints, so the node itself keeps IMDS.
+# - egressDeny wins over any allow rule. enableDefaultDeny off means selecting a pod
+#   here doesn't also switch it to "deny everything not allowed": this removes one
+#   address and nothing else.
+#
+# Needs the Cilium data plane (the module sets it at creation).
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: deny-imds-outside-kube-system
+spec:
+  description: "Pods outside kube-system can't reach the node metadata endpoint."
+  endpointSelector:
+    matchExpressions:
+      - key: k8s:io.kubernetes.pod.namespace
+        operator: NotIn
+        values:
+          - kube-system
+  enableDefaultDeny:
+    egress: false
+    ingress: false
+  egressDeny:
+    - toCIDR:
+        - 169.254.169.254/32
