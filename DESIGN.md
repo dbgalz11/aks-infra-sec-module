@@ -1,4 +1,4 @@
-# DESIGN — aks-infra-module
+# DESIGN — aks-infra-sec-module
 
 > Design brief, not an implementation plan. It captures the *what* and the *why*; the *how* is phase 2.
 > Detail lives next to it: [docs/interface.md](docs/interface.md) (every input and output) and [docs/adr/](docs/adr/) (the three decisions this design rests on).
@@ -48,6 +48,7 @@ I run a hardened AKS cluster from a private repo. Every setting in it was learne
 | Tier | **Recommended:** default `Free` | Free costs nothing for a lab or a test. The README recommends `Standard` (uptime SLA) for production |
 | Tests | `terraform test` + mock providers in CI; integration by hand | No cloud credentials in a public repo's CI ([ADR 003](docs/adr/003-testing-strategy.md)) |
 | License | MIT | Short and permissive. The file itself is added in phase 4 |
+| Distribution | GitHub only: callers use `source = "github.com/<owner>/aks-infra-sec-module?ref=<tag>"` | Anyone can use it without the Terraform Registry. A pinned tag is the version; the registry would also require a `terraform-azurerm-<name>` repo name (Darwin, 2026-11-27) |
 
 **Why not just use Microsoft's module?** Azure Verified Modules has an AKS module (`Azure/avm-res-containerservice-managedcluster/azurerm`, v0.9.0 on 2026-11-27). It covers far more of AKS and is supported by Microsoft. This module is narrower on purpose: one opinionated, secure-by-default shape, with every default explained. The README gets a short "why this exists, and when to use AVM instead" section (AVM when you need breadth, Microsoft support, or a setting this module leaves out).
 
@@ -55,7 +56,7 @@ I run a hardened AKS cluster from a private repo. Every setting in it was learne
 
 ```
  caller's root module
-   module "aks" { source = "…/aks-infra-module" ... }
+   module "aks" { source = "github.com/<owner>/aks-infra-sec-module?ref=v0.1.0" ... }
         │
         ▼
  ┌──────────────────────── root module ───────────────────────────────┐
