@@ -5,4 +5,4 @@ firewall_private_ip        = "10.0.1.4"
 firewall_public_ip         = "198.51.100.20"
 log_analytics_workspace_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-hub/providers/Microsoft.OperationalInsights/workspaces/log-hub"
 action_group_id            = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-hub/providers/Microsoft.Insights/actionGroups/ag-hub-alerts"
-# cluster_admin_group_ids  = ["00000000-0000-0000-0000-000000000000"]
+# cluster_admin_groups       = { admins = "00000000-0000-0000-0000-000000000000" }

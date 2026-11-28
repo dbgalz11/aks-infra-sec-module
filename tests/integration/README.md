@@ -4,7 +4,7 @@ The unit tests in `tests/` prove what Terraform will ask Azure for. Only a real 
 
 ## Steps
 
-1. In `examples/minimal/`, fill `terraform.tfvars` from the example file, with your public IP as a /32 and a group you're in as `cluster_admin_group_ids`. Then `terraform init` and `terraform apply`.
+1. In `examples/minimal/`, fill `terraform.tfvars` from the example file, with your public IP as a /32 and a group you're in as `cluster_admin_groups = { admins = "<object id>" }`. Then `terraform init` and `terraform apply`.
 2. `az aks get-credentials` as the example's output shows, then `kubectl apply -f ../../manifests/`.
 3. Check, read-only:
    - [ ] `az aks get-credentials --admin` is refused: there are no local accounts.

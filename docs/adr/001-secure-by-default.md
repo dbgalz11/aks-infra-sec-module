@@ -42,7 +42,7 @@ Three tiers. **Turning any protection off must be a visible input in the caller'
 | --- | --- | --- |
 | Diagnostic settings: `kube-audit-admin` and `guard`, never `kube-audit` | `diagnostic_settings` (workspace ID) | The module can't invent a workspace. Defaults are the categories that catch changes and sign-ins; the expensive read-everything category is refused |
 | Exec/attach/port-forward and RBAC-change alerts | `security_alerts` (action group ID) | Needs an action group and the audit logs; refused at plan time without them |
-| Admin group role assignments | `cluster_admin_group_ids` | Who administers the cluster is the caller's decision; group IDs are theirs |
+| Admin group role assignments | `cluster_admin_groups` | Who administers the cluster is the caller's decision; group IDs are theirs |
 
 ## Consequences
 

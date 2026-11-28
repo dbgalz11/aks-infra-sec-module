@@ -311,14 +311,23 @@ variable "security_alerts" {
   }
 }
 
-variable "cluster_admin_group_ids" {
-  description = "Entra group object IDs that get Azure Kubernetes Service RBAC Cluster Admin on the cluster. Must be known at plan time."
-  type        = list(string)
-  default     = []
+# A map, not a list of IDs: for_each keys end up in resource addresses, which every
+# plan prints, so Terraform refuses to build them from a sensitive value. Keyed by a
+# label you choose, the IDs can stay sensitive and stay out of addresses
+# (cluster_admins["admins"], not cluster_admins["<object id>"]).
+variable "cluster_admin_groups" {
+  description = "Entra groups that get Azure Kubernetes Service RBAC Cluster Admin on the cluster, as label => group object ID, for example { admins = \"<object id>\" }. Labels must be known at plan time; IDs may be sensitive."
+  type        = map(string)
+  default     = {}
   nullable    = false
 
   validation {
-    condition     = alltrue([for g in var.cluster_admin_group_ids : can(regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", g))])
-    error_message = "Each cluster_admin_group_ids entry must be a GUID (an Entra group object ID)."
+    condition     = alltrue([for label in keys(var.cluster_admin_groups) : can(regex("^[a-zA-Z0-9_-]{1,64}$", label))])
+    error_message = "Each cluster_admin_groups label must be 1-64 letters, digits, '-' or '_'."
+  }
+
+  validation {
+    condition     = alltrue([for id in values(var.cluster_admin_groups) : can(regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", id))])
+    error_message = "Each cluster_admin_groups value must be a GUID (an Entra group object ID)."
   }
 }

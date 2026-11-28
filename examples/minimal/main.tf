@@ -42,10 +42,11 @@ variable "authorized_ip_ranges" {
   sensitive   = true
 }
 
-variable "cluster_admin_group_ids" {
-  description = "Entra groups that may administer the cluster. With none, nobody can sign in until a role is granted."
-  type        = list(string)
-  default     = []
+variable "cluster_admin_groups" {
+  description = "Entra groups that may administer the cluster, as label => object ID. With none, nobody can sign in until a role is granted."
+  type        = map(string)
+  default     = {}
+  sensitive   = true
 }
 
 resource "azurerm_resource_group" "this" {
@@ -61,7 +62,7 @@ module "aks" {
   location                        = azurerm_resource_group.this.location
   kubernetes_version              = var.kubernetes_version
   api_server_authorized_ip_ranges = var.authorized_ip_ranges
-  cluster_admin_group_ids         = var.cluster_admin_group_ids
+  cluster_admin_groups            = var.cluster_admin_groups
 }
 
 output "get_credentials" {

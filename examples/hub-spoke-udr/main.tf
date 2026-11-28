@@ -158,7 +158,7 @@ module "aks" {
     action_group_id = var.action_group_id
   }
 
-  cluster_admin_group_ids = var.cluster_admin_group_ids
+  cluster_admin_groups = var.cluster_admin_groups
 
   tags = var.tags
 

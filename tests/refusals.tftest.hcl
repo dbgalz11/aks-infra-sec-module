@@ -168,9 +168,17 @@ run "refuses_the_rotation_pool_name" {
 run "refuses_a_group_id_that_isnt_a_guid" {
   command = plan
   variables {
-    cluster_admin_group_ids = ["platform-admins"]
+    cluster_admin_groups = { admins = "platform-admins" }
   }
-  expect_failures = [var.cluster_admin_group_ids]
+  expect_failures = [var.cluster_admin_groups]
+}
+
+run "refuses_a_group_label_with_spaces" {
+  command = plan
+  variables {
+    cluster_admin_groups = { "platform admins" = "00000000-0000-0000-0000-00000000000a" }
+  }
+  expect_failures = [var.cluster_admin_groups]
 }
 
 run "refuses_a_bad_identity_id" {

@@ -344,10 +344,10 @@ run "admin_groups_get_one_role_each" {
   command = plan
 
   variables {
-    cluster_admin_group_ids = [
-      "00000000-0000-0000-0000-00000000000a",
-      "00000000-0000-0000-0000-00000000000b",
-    ]
+    cluster_admin_groups = {
+      admins    = "00000000-0000-0000-0000-00000000000a"
+      operators = "00000000-0000-0000-0000-00000000000b"
+    }
   }
 
   assert {
@@ -356,6 +356,29 @@ run "admin_groups_get_one_role_each" {
       alltrue([for r in azurerm_role_assignment.cluster_admins : r.role_definition_name == "Azure Kubernetes Service RBAC Cluster Admin" && r.principal_type == "Group"])
     )
     error_message = "Each admin group must get Azure Kubernetes Service RBAC Cluster Admin."
+  }
+
+  # Keyed by label: the group ID never becomes part of the address.
+  assert {
+    condition     = toset(keys(azurerm_role_assignment.cluster_admins)) == toset(["admins", "operators"])
+    error_message = "Role assignments must be keyed by the caller's labels, not by group IDs."
+  }
+}
+
+# The reason the input is a map: a caller who marks the group ID sensitive must not
+# be refused (for_each can't take sensitive keys, but sensitive values are fine).
+run "admin_group_id_can_be_sensitive" {
+  command = plan
+
+  variables {
+    cluster_admin_groups = {
+      admins = sensitive("00000000-0000-0000-0000-00000000000a")
+    }
+  }
+
+  assert {
+    condition     = length(azurerm_role_assignment.cluster_admins) == 1
+    error_message = "A sensitive group ID must still produce its role assignment."
   }
 }
 

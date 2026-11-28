@@ -36,10 +36,11 @@ variable "action_group_id" {
   type        = string
 }
 
-variable "cluster_admin_group_ids" {
-  description = "Entra groups that may administer the cluster."
-  type        = list(string)
-  default     = []
+variable "cluster_admin_groups" {
+  description = "Entra groups that may administer the cluster, as label => object ID."
+  type        = map(string)
+  default     = {}
+  sensitive   = true
 }
 
 variable "tags" {
