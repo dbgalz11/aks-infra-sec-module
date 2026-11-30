@@ -17,8 +17,8 @@ resource "azurerm_user_assigned_identity" "cluster" {
 data "azurerm_user_assigned_identity" "passed" {
   count = local.create_cluster_identity ? 0 : 1
 
-  name                = split("/", var.cluster_identity_id)[8]
-  resource_group_name = split("/", var.cluster_identity_id)[4]
+  name                = split("/", var.cluster_identity.id)[8]
+  resource_group_name = split("/", var.cluster_identity.id)[4]
 }
 
 # The created identity's one grant: a role on the node subnet, so AKS can read it and

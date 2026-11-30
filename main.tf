@@ -1,16 +1,21 @@
 # An AKS cluster that is secure the moment it exists (docs/adr/001-secure-by-default.md).
 #
 # This module creates Azure resources only. Two protections live inside the cluster
-# and ship as YAML: apply them right after the cluster, before any workload:
+# and ship as YAML. Apply the first right after the cluster, before any workload, and
+# the second into each workload namespace you create:
 #
-#   kubectl apply -f manifests/
+#   kubectl apply -f manifests/deny-imds.yaml
+#   kubectl apply -n <namespace> -f manifests/namespace-baseline/
+#
+# Never apply manifests/ with -R: the baseline names no namespace, so it would deny
+# ingress in whichever one is current.
 #
 # (docs/adr/002-in-cluster-objects-outside-terraform.md)
 
 locals {
-  create_cluster_identity = var.cluster_identity_id == null
+  create_cluster_identity = var.cluster_identity == null
 
-  cluster_identity_id = local.create_cluster_identity ? azurerm_user_assigned_identity.cluster[0].id : var.cluster_identity_id
+  cluster_identity_id = local.create_cluster_identity ? azurerm_user_assigned_identity.cluster[0].id : var.cluster_identity.id
 
   # The name allows '_' and 63 characters; a DNS prefix allows neither.
   dns_prefix = coalesce(var.dns_prefix, trim(substr(replace(var.name, "_", "-"), 0, 54), "-"))

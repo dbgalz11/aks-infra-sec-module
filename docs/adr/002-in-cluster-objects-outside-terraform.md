@@ -23,7 +23,7 @@ The obvious way to create them is the `kubernetes` (or `helm`) provider, in the 
 - **The module creates only Azure resources.** In-cluster objects ship as plain YAML in `manifests/`:
   - `manifests/deny-imds.yaml`: a `CiliumClusterwideNetworkPolicy` with `egressDeny` to `169.254.169.254/32` for every pod outside `kube-system`, and `enableDefaultDeny` off, so it removes that one address and nothing else. Cluster-wide, so a new namespace is covered from its first pod. `kube-system` is left out because AKS's own pods need IMDS. hostNetwork pods aren't Cilium endpoints, so the node itself keeps IMDS.
   - `manifests/namespace-baseline/`: a template `NetworkPolicy` pair to copy per namespace (deny ingress; egress DNS and TCP 443, IMDS excepted). A second layer that keeps a namespace closed if the cluster-wide rule is ever removed.
-- **The caller applies them after the cluster exists,** with `kubectl apply -f manifests/` or any GitOps tool. The README and the examples show the command, and the root module's description says it.
+- **The caller applies them after the cluster exists,** with `kubectl` or any GitOps tool: `kubectl apply -f manifests/deny-imds.yaml` once, then `kubectl apply -n <namespace> -f manifests/namespace-baseline/` for each workload namespace. Never `manifests/` with `-R`: the baseline names no namespace, so it would land in whichever one is current. The README and the examples show the command, and the root module's description says it.
 - **Integration tests prove them** ([ADR 003](003-testing-strategy.md)): IMDS times out from a normal pod and still answers a hostNetwork pod.
 
 ## Consequences

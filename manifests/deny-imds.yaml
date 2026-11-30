@@ -1,7 +1,7 @@
 # Pods outside kube-system can't reach the node's metadata endpoint (IMDS,
 # 169.254.169.254). Apply right after the cluster exists, before any workload:
 #
-#   kubectl apply -f manifests/
+#   kubectl apply -f manifests/deny-imds.yaml
 #
 # Why: IMDS gives a token for every managed identity attached to the node (the
 # kubelet identity, the Key Vault add-on identity) to anything that can reach it,

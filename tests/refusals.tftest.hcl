@@ -184,7 +184,15 @@ run "refuses_a_group_label_with_spaces" {
 run "refuses_a_bad_identity_id" {
   command = plan
   variables {
-    cluster_identity_id = "id-example"
+    cluster_identity = { id = "id-example" }
   }
-  expect_failures = [var.cluster_identity_id]
+  expect_failures = [var.cluster_identity]
+}
+
+run "refuses_a_null_identity_id" {
+  command = plan
+  variables {
+    cluster_identity = { id = null }
+  }
+  expect_failures = [var.cluster_identity]
 }

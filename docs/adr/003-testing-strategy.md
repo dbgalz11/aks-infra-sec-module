@@ -18,14 +18,15 @@ A security module's claims ("local accounts are off", "an empty IP list is refus
   - **Every refusal** with `expect_failures`: empty or `/0` authorized ranges, `kube-audit` in categories, `userDefinedRouting` without a subnet, alerts without `kube-audit-admin`, bad names, a DNS IP outside the service range;
   - **Each switch and optional tier:** Key Vault CSI off; diagnostics and alerts created only when passed; the cluster identity and its subnet grant created only when none is passed; admin role assignments, one per group;
   - **Outputs:** no kubeconfig output exists; the issuer output is sensitive;
+  - **Every example and the integration setup plans,** with sample inputs. `terraform validate` isn't enough: input values are unknown then, so it can't see a sensitive `for_each` key or a `count` that isn't known at plan time;
   - **Submodules:** one federated credential per service account with the exact subject; the filter query contains none of the forms transformations reject (`iff`, `not(`, `dynamic(`).
 - **CI holds no Azure credentials, anywhere.** No `id-token: write`, no secrets, no `pull_request_target`. Workflow `permissions: {}`, `contents: read` per job. Fake IDs in tests are all-zero GUIDs and `example` names.
 - **CI jobs:** `terraform fmt -check`; `terraform validate` on the **floor version** (1.9.x) and on the current pinned version, for the root, both submodules and both examples; `terraform test` on the current version (mocks need 1.7, `override_during` 1.11, so tests run newer than the floor); tflint; checkov on Terraform and `manifests/`; gitleaks. Actions pinned to full SHAs.
-- **Integration tests, outside CI, run by the maintainer** in their own subscription: `tests/integration/` applies `examples/minimal/` with the real provider, applies `manifests/`, then checks, read-only:
+- **Integration tests, outside CI, run by the maintainer** in their own subscription: two setups with the real provider, steps in [`tests/integration/`](../../tests/integration/README.md). The first, `examples/minimal/`, covers the defaults. The second, `tests/integration/full/`, covers what that example doesn't: a module-created identity on a passed subnet, alerts that email, the audit filter applied for real with its volume measured before and after, and the namespace baseline. Between them they check:
   - `az aks get-credentials --admin` is refused;
   - an Entra user without a role is refused, and with one is allowed;
   - IMDS times out from a normal pod and answers a hostNetwork pod;
-  - a `kubectl exec` lands in `AKSAuditAdmin` as verb `create` (when diagnostics are on);
+  - with diagnostics on, an exec over SPDY lands in `AKSAuditAdmin` as verb `create`, and a normal (WebSocket) one doesn't: the alert's documented limit;
   - a second `terraform plan` shows **No changes**.
 
   Then destroys everything. Results go in the release notes, with the date and versions.
@@ -36,7 +37,7 @@ A security module's claims ("local accounts are off", "an empty IP list is refus
 - **Mocks prove what Terraform will ask for, not what Azure will accept.** A valid plan can still be refused by Azure (an unsupported combination, an API-side rule, a KQL form the service rejects). Only the integration run catches those, so a release without one isn't a release.
 - **Mocks still need provider schemas:** `terraform init` downloads azurerm from the registry. Network access, but no credentials.
 - **Two Terraform versions in CI** keep the `>= 1.9` claim honest.
-- **Integration costs are the maintainer's:** one cluster for well under an hour per release.
+- **Integration costs are the maintainer's:** two small clusters per release, one for under an hour and one for about five (most of it waiting to measure log volume).
 
 ## Alternatives considered
 

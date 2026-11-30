@@ -6,7 +6,8 @@
 #   terraform init
 #   terraform apply
 #   az aks get-credentials -g <resource group> -n <cluster>
-#   kubectl apply -f ../../manifests/      # before any workload
+#   kubectl apply -f ../../manifests/deny-imds.yaml      # before any workload
+#   kubectl apply -n <namespace> -f ../../manifests/namespace-baseline/   # each namespace
 #
 # The subscription comes from ARM_SUBSCRIPTION_ID (or az account set).
 
@@ -49,9 +50,16 @@ variable "cluster_admin_groups" {
   sensitive   = true
 }
 
+variable "tags" {
+  description = "Tags for the resource group and everything the module creates. AKS copies the cluster's tags to the node resource group, so set these if a policy requires tags on resource groups."
+  type        = map(string)
+  default     = {}
+}
+
 resource "azurerm_resource_group" "this" {
   name     = "rg-aks-minimal-example"
   location = var.location
+  tags     = var.tags
 }
 
 module "aks" {
@@ -63,6 +71,7 @@ module "aks" {
   kubernetes_version              = var.kubernetes_version
   api_server_authorized_ip_ranges = var.authorized_ip_ranges
   cluster_admin_groups            = var.cluster_admin_groups
+  tags                            = var.tags
 }
 
 output "get_credentials" {

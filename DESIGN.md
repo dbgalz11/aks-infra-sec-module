@@ -67,7 +67,7 @@ I run a hardened AKS cluster from a private repo. Every setting in it was learne
  │ cluster identity (only if none passed) ──role──► node subnet       │
  │ role assignments: RBAC Cluster Admin ──► admin groups   (if passed)│
  │ diagnostic setting: kube-audit-admin, guard ──► workspace (if passed)
- │ 2 log search alerts: exec/attach/port-forward, RBAC change         │
+ │ 2 log search alerts: SPDY exec/attach/port-forward, RBAC change    │
  │                         ──► action group            (if passed)    │
  └────────────────────────────────────────────────────────────────────┘
         │ oidc_issuer_url                         │ AKSAuditAdmin rows
@@ -78,7 +78,7 @@ I run a hardened AKS cluster from a private repo. Every setting in it was learne
    (caller grants its roles)       modules/workspace-audit-filter
                                      WorkspaceTransforms DCR: ~38 → ~0.6 MB/h
 
- after apply, outside Terraform:  kubectl apply -f manifests/
+ after apply, outside Terraform:  kubectl apply -f manifests/deny-imds.yaml
    CiliumClusterwideNetworkPolicy: no pod outside kube-system reaches 169.254.169.254
 ```
 
@@ -86,7 +86,7 @@ I run a hardened AKS cluster from a private repo. Every setting in it was learne
 1. **Create:** caller passes a resource group, a Kubernetes version and at least one authorized IP range. The module refuses an empty list, so there is no "public to everyone" API server.
 2. **People sign in:** `kubectl` gets an Entra token through kubelogin. The Azure RBAC webhook checks the caller's role assignments (for example the admin groups' RBAC Cluster Admin). No admin kubeconfig exists, and the module outputs none.
 3. **Pods reach Azure:** a pod's service account token, signed by the cluster's OIDC issuer, is swapped at Entra for a token of the workload identity whose federated credential matches issuer, subject and audience exactly. IMDS is closed to pods by the manifest, so the node's identities are out of reach.
-4. **Audit:** `kube-audit-admin` (every change, including exec, which WebSocket kubectl records as verb `create`) and `guard` (sign-in and RBAC decisions) go to the caller's workspace. The filter submodule drops lease renewals and platform housekeeping before storage. The alerts query what's left.
+4. **Audit:** `kube-audit-admin` (changes; not a normal `kubectl` exec, which is a WebSocket `get`, only a SPDY one) and `guard` (sign-in and RBAC decisions) go to the caller's workspace. The filter submodule drops lease renewals and platform housekeeping before storage. The alerts query what's left.
 
 ## 5. Constraints
 

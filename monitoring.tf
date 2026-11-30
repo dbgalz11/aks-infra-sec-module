@@ -12,8 +12,8 @@ locals {
   # Keys become part of the alert names, and name the query files in alerts/.
   security_alerts = var.security_alerts == null ? {} : {
     pod-exec = {
-      display_name = "Someone exec'd, attached or port-forwarded into a pod in ${var.name}"
-      description  = "kubectl exec, attach or port-forward on a pod. Each gives direct access to what the pod holds, its workload identity token included. Check Username, Namespace and Pod in the results."
+      display_name = "Pod exec, attach or port-forward over SPDY in ${var.name}"
+      description  = "A pod exec, attach or port-forward over SPDY, including attempts kubectl retried over SPDY. Doesn't see normal kubectl 1.31+ sessions: they use WebSockets, which kube-audit-admin doesn't record. Each session gives direct access to what the pod holds, its workload identity token included. Check Username, Namespace and Pod in the results."
       severity     = 2
     }
     rbac-change = {
@@ -24,8 +24,9 @@ locals {
   }
 }
 
-# kube-audit-admin -> AKSAuditAdmin: every change (create, update, patch, delete, and
-# exec, which kubectl over WebSockets records as create), with who made it.
+# kube-audit-admin -> AKSAuditAdmin: changes (create, update, patch, delete), with who
+# made them. It leaves out get and list, and a WebSocket exec, attach or port-forward
+# (kubectl 1.31+ default) is a get: only SPDY ones are recorded (alerts/pod-exec.kql).
 # guard -> AKSControlPlane: Entra sign-ins and Azure RBAC decisions.
 # kube-audit (every read too) is refused in variables.tf.
 #

@@ -9,6 +9,7 @@
 // accounts do (any service account outside kube-system).
 // Kept from the platform too, without bodies: pod exec / attach / port-forward and
 // any change to a Role, ClusterRole or binding. Who, what and when is enough there.
+// (Only SPDY sessions reach this table: alerts/pod-exec.kql explains why.)
 // Dropped: lease renewals, and everything else the platform does to itself.
 //
 // "Platform" means: the users in platform_users (AKS's control-plane clients by

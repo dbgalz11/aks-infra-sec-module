@@ -244,8 +244,8 @@ run "passed_identity_gets_nothing" {
   command = plan
 
   variables {
-    cluster_identity_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-identity/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-example"
-    vnet_subnet_id      = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-network/providers/Microsoft.Network/virtualNetworks/vnet-example/subnets/snet-nodes"
+    cluster_identity = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-identity/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-example" }
+    vnet_subnet_id   = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-network/providers/Microsoft.Network/virtualNetworks/vnet-example/subnets/snet-nodes"
   }
 
   assert {
@@ -254,12 +254,12 @@ run "passed_identity_gets_nothing" {
   }
 
   assert {
-    condition     = azurerm_kubernetes_cluster.this.identity[0].identity_ids == toset([var.cluster_identity_id])
+    condition     = azurerm_kubernetes_cluster.this.identity[0].identity_ids == toset([var.cluster_identity.id])
     error_message = "The cluster must use the passed identity."
   }
 
   assert {
-    condition     = output.cluster_identity.id == var.cluster_identity_id
+    condition     = output.cluster_identity.id == var.cluster_identity.id
     error_message = "The cluster_identity output must show the passed identity."
   }
 }
@@ -338,6 +338,16 @@ run "logs_and_alerts_when_passed" {
     condition     = strcontains(azurerm_monitor_scheduled_query_rules_alert_v2.security["pod-exec"].criteria[0].query, "AKSAuditAdmin")
     error_message = "The exec alert must query AKSAuditAdmin."
   }
+
+  # The alert can't see a normal kubectl exec (docs/interface.md). Whoever reads the
+  # alert must be told, so the text can't quietly go back to promising more.
+  assert {
+    condition = (
+      strcontains(azurerm_monitor_scheduled_query_rules_alert_v2.security["pod-exec"].display_name, "SPDY") &&
+      strcontains(azurerm_monitor_scheduled_query_rules_alert_v2.security["pod-exec"].description, "Doesn't see normal kubectl")
+    )
+    error_message = "The exec alert's name and description must say it only sees SPDY sessions."
+  }
 }
 
 run "admin_groups_get_one_role_each" {
@@ -379,6 +389,28 @@ run "admin_group_id_can_be_sensitive" {
   assert {
     condition     = length(azurerm_role_assignment.cluster_admins) == 1
     error_message = "A sensitive group ID must still produce its role assignment."
+  }
+}
+
+# The usual way to do it: the whole variable is sensitive, so its labels are too.
+# Both examples do this.
+run "admin_groups_map_can_be_sensitive" {
+  command = plan
+
+  variables {
+    cluster_admin_groups = sensitive({
+      admins = "00000000-0000-0000-0000-00000000000a"
+    })
+  }
+
+  assert {
+    condition     = toset(keys(azurerm_role_assignment.cluster_admins)) == toset(["admins"])
+    error_message = "A sensitive map must still produce its role assignments, keyed by label."
+  }
+
+  assert {
+    condition     = issensitive(azurerm_role_assignment.cluster_admins["admins"].principal_id)
+    error_message = "Revealing the labels must not reveal the group IDs."
   }
 }
 

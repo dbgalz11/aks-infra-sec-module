@@ -1,10 +1,15 @@
-// Someone opened a shell in a pod (exec), attached to one, or port-forwarded into
-// one. Each gives direct access to whatever the pod holds, including the token of
-// the workload identity it runs as.
+// An exec, attach or port-forward into a pod over SPDY. Each gives direct access to
+// whatever the pod holds, including the token of the workload identity it runs as.
 //
-// No verb filter: kube-audit-admin records only changes, and kubectl's WebSocket
-// exec is recorded as verb "create", so every row here is a real session or attempt.
-// Refused attempts are included (Code 403).
+// THIS DOES NOT SEE A NORMAL kubectl exec. kubectl 1.31+ opens these sessions over
+// WebSockets: an HTTP GET, audited as verb "get", and kube-audit-admin leaves out
+// get. A SPDY session is a POST, audited as "create", so it's here. That means
+// clients that still use SPDY, and attempts kubectl retried over SPDY because the
+// WebSocket connection failed. No rows doesn't mean no exec: prevent it with roles
+// instead (docs/interface.md, "Exec, attach and port-forward").
+//
+// No verb filter: every row that does arrive is a session or an attempt (one session
+// can leave several rows, one per audit stage).
 AKSAuditAdmin
 | where tostring(ObjectRef.resource) == "pods"
     and tostring(ObjectRef.subresource) in ("exec", "attach", "portforward")

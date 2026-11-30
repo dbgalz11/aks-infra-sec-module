@@ -212,14 +212,19 @@ variable "outbound_type" {
 
 # ---------------------------------------------------------------- identity
 
-variable "cluster_identity_id" {
-  description = "Recommended: your own user-assigned identity for the cluster, with its subnet rights already in place. Null makes the module create one."
-  type        = string
+# An object, not a plain ID: whether the module creates an identity is decided at plan
+# time, by asking if this is null. The ID of an identity created in the same
+# configuration isn't known then, so a plain ID couldn't answer that. The object can:
+# it isn't null, even while the ID inside it is unknown.
+variable "cluster_identity" {
+  description = "Recommended: your own user-assigned identity for the cluster, as { id = \"<resource ID>\" }, with its subnet rights already in place. It can be created in the same configuration. Null makes the module create one."
+  type        = object({ id = string })
   default     = null
 
+  # A null id inside the object is refused too, not read as "create one".
   validation {
-    condition     = var.cluster_identity_id == null ? true : can(regex("(?i)^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft\\.ManagedIdentity/userAssignedIdentities/[^/]+$", var.cluster_identity_id))
-    error_message = "cluster_identity_id must be a user-assigned identity resource ID."
+    condition     = var.cluster_identity == null ? true : can(regex("(?i)^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft\\.ManagedIdentity/userAssignedIdentities/[^/]+$", var.cluster_identity.id))
+    error_message = "cluster_identity.id must be a user-assigned identity resource ID."
   }
 }
 
@@ -274,12 +279,12 @@ variable "diagnostic_settings" {
 
   validation {
     condition     = var.diagnostic_settings == null ? true : !contains(var.diagnostic_settings.categories, "kube-audit")
-    error_message = "kube-audit logs every read and is the expensive category; the module refuses it. kube-audit-admin records every change. Add your own diagnostic setting if you truly need reads."
+    error_message = "kube-audit logs every read and is the expensive category; the module refuses it. kube-audit-admin records changes (not a normal kubectl exec: docs/interface.md). Add your own diagnostic setting if you truly need reads."
   }
 }
 
 variable "security_alerts" {
-  description = "Two log search alerts (exec/attach/port-forward, RBAC changes) to an action group. Null creates none. Needs diagnostic_settings with kube-audit-admin."
+  description = "Two log search alerts to an action group: pod exec/attach/port-forward over SPDY only (not normal kubectl 1.31+ sessions, see docs/interface.md), and RBAC changes. Null creates none. Needs diagnostic_settings with kube-audit-admin."
   type = object({
     action_group_id      = string
     evaluation_frequency = optional(string, "PT15M")
@@ -314,9 +319,10 @@ variable "security_alerts" {
 # A map, not a list of IDs: for_each keys end up in resource addresses, which every
 # plan prints, so Terraform refuses to build them from a sensitive value. Keyed by a
 # label you choose, the IDs can stay sensitive and stay out of addresses
-# (cluster_admins["admins"], not cluster_admins["<object id>"]).
+# (cluster_admins["admins"], not cluster_admins["<object id>"]). Labels are always
+# shown, even when the whole map is sensitive (access.tf), so keep secrets out of them.
 variable "cluster_admin_groups" {
-  description = "Entra groups that get Azure Kubernetes Service RBAC Cluster Admin on the cluster, as label => group object ID, for example { admins = \"<object id>\" }. Labels must be known at plan time; IDs may be sensitive."
+  description = "Entra groups that get Azure Kubernetes Service RBAC Cluster Admin on the cluster, as label => group object ID, for example { admins = \"<object id>\" }. Labels must be known at plan time and are always shown; the IDs, or the whole map, may be sensitive."
   type        = map(string)
   default     = {}
   nullable    = false

@@ -133,9 +133,9 @@ module "aks" {
   # Nodes reach the API server through the firewall, so its public IP is here too.
   api_server_authorized_ip_ranges = concat(var.admin_ip_ranges, ["${var.firewall_public_ip}/32"])
 
-  vnet_subnet_id      = azurerm_subnet.nodes.id
-  outbound_type       = "userDefinedRouting"
-  cluster_identity_id = azurerm_user_assigned_identity.cluster.id
+  vnet_subnet_id   = azurerm_subnet.nodes.id
+  outbound_type    = "userDefinedRouting"
+  cluster_identity = { id = azurerm_user_assigned_identity.cluster.id }
 
   # Must not overlap the hub, the spokes or on-premises.
   network = {
