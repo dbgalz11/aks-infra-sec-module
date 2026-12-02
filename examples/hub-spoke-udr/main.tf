@@ -14,7 +14,7 @@
 # The firewall must allow AKS's required outbound names, or nodes never register
 # (Microsoft Learn: "Outbound network and FQDN rules for AKS clusters").
 # Put modules/workspace-audit-filter on the platform's workspace before this applies:
-# kube-audit-admin is about 38 MB an hour unfiltered.
+# kube-audit-admin measured 33-38 MB an hour unfiltered on idle one-node clusters.
 #
 # The subscription comes from ARM_SUBSCRIPTION_ID (or az account set).
 

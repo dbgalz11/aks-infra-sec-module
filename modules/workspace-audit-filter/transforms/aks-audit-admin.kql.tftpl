@@ -2,7 +2,7 @@
 // runs it on each row before the row is stored, billed or counted against the
 // workspace's daily cap.
 //
-// Why: on an idle one-node cluster about 38 MB an hour arrives. Most rows are lease
+// Why: on idle one-node clusters, 33-38 MB an hour arrives. Most rows are lease
 // renewals; most bytes are AKS re-applying its own add-ons with full object bodies.
 //
 // Kept, with request and response bodies: everything people and workload service

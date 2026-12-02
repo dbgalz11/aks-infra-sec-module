@@ -30,7 +30,7 @@ locals {
 # guard -> AKSControlPlane: Entra sign-ins and Azure RBAC decisions.
 # kube-audit (every read too) is refused in variables.tf.
 #
-# Cost: kube-audit-admin arrives at about 38 MB an hour on an idle one-node cluster,
+# Cost: kube-audit-admin measured 33-38 MB an hour on idle one-node clusters,
 # mostly lease renewals and AKS re-patching its own add-ons. Put
 # modules/workspace-audit-filter on the workspace first (about 0.6 MB an hour after).
 resource "azurerm_monitor_diagnostic_setting" "cluster" {

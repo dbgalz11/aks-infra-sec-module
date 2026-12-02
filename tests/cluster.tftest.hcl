@@ -103,6 +103,37 @@ run "secure_by_default" {
     condition     = nonsensitive(azurerm_kubernetes_cluster.this.api_server_access_profile[0].authorized_ip_ranges) == toset(["203.0.113.10/32"])
     error_message = "The authorized ranges must reach the API server profile."
   }
+
+  assert {
+    condition     = azurerm_kubernetes_cluster.this.run_command_enabled == false
+    error_message = "Run command must be off by default: the authorized ranges don't limit it."
+  }
+}
+
+run "run_command_null_stays_off" {
+  command = plan
+
+  variables {
+    run_command_enabled = null
+  }
+
+  assert {
+    condition     = azurerm_kubernetes_cluster.this.run_command_enabled == false
+    error_message = "A null run_command_enabled must mean off, not azurerm's default (on)."
+  }
+}
+
+run "run_command_can_be_turned_on" {
+  command = plan
+
+  variables {
+    run_command_enabled = true
+  }
+
+  assert {
+    condition     = azurerm_kubernetes_cluster.this.run_command_enabled == true
+    error_message = "run_command_enabled = true must reach the cluster."
+  }
 }
 
 # ---------------------------------------------------------------- defaults

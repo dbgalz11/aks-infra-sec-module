@@ -22,7 +22,7 @@ output "name" {
 }
 
 output "fqdn" {
-  description = "The public API server's name. It answers only the authorized IP ranges."
+  description = "The public API server's name. It accepts direct connections only from the authorized IP ranges, which don't limit run command (run_command_enabled)."
   value       = azurerm_kubernetes_cluster.this.fqdn
 }
 

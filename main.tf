@@ -26,7 +26,7 @@ data "azurerm_client_config" "current" {}
 
 resource "azurerm_kubernetes_cluster" "this" {
   # Out of scope for v0.1 (DESIGN.md §2), or the caller's choice through an input:
-  #checkov:skip=CKV_AZURE_115:Public API server, limited by the required authorized IP ranges. Private clusters are out of scope for v0.1.
+  #checkov:skip=CKV_AZURE_115:Public API server. Direct connections are limited to the required authorized IP ranges, and run command is off by default. Private clusters are out of scope for v0.1.
   #checkov:skip=CKV_AZURE_116:The Azure Policy add-on is out of scope for v0.1.
   #checkov:skip=CKV_AZURE_4:Container Insights is out of scope for v0.1. Control plane audit logs go through diagnostic_settings.
   #checkov:skip=CKV_AZURE_117:Disk encryption with a customer-managed key needs a Key Vault the module doesn't own. Platform-managed encryption applies.
@@ -164,10 +164,15 @@ resource "azurerm_kubernetes_cluster" "this" {
     load_balancer_sku = "standard"
   }
 
-  # The API server is public and answers only these ranges (never empty: variables.tf).
+  # The API server is public. It accepts direct connections only from these ranges
+  # (never empty: variables.tf).
   api_server_access_profile {
     authorized_ip_ranges = var.api_server_authorized_ip_ranges
   }
+
+  # az aks command invoke goes through the Azure API, so the ranges above don't limit
+  # it. Always set, because azurerm's default is true.
+  run_command_enabled = var.run_command_enabled
 
   # A module-created identity must hold its subnet role before AKS checks the subnet.
   depends_on = [azurerm_role_assignment.cluster_subnet]

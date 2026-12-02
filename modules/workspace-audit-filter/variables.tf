@@ -14,7 +14,7 @@ variable "location" {
 }
 
 variable "log_analytics_workspace_id" {
-  description = "The workspace the rule filters for. Build it from names when the workspace is in the same configuration (see main.tf)."
+  description = "The workspace the rule filters for. It must already exist. If it's in the same configuration, build the ID from names and use two applies (see main.tf)."
   type        = string
 
   validation {
@@ -34,6 +34,18 @@ variable "platform_users" {
   validation {
     condition     = alltrue([for u in var.platform_users : can(regex("^[A-Za-z0-9:._@-]+$", u))])
     error_message = "Each platform_users entry may contain only letters, digits and : . _ @ -."
+  }
+}
+
+variable "destroy_wait_seconds" {
+  description = "Seconds Terraform waits on destroy, after the workspace or its link is gone and before it deletes the rule. Without a wait, Azure refused the rule's DELETE (409, \"modified before operation completed\") in 5 of 10 test destroys. 0 turns it off."
+  type        = number
+  default     = 120
+  nullable    = false
+
+  validation {
+    condition     = var.destroy_wait_seconds >= 0 && var.destroy_wait_seconds <= 1800 && floor(var.destroy_wait_seconds) == var.destroy_wait_seconds
+    error_message = "destroy_wait_seconds must be a whole number from 0 to 1800."
   }
 }
 

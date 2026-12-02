@@ -4,7 +4,7 @@
 > Detail lives next to it: [docs/interface.md](docs/interface.md) (every input and output) and [docs/adr/](docs/adr/) (the three decisions this design rests on).
 
 **Status:** agreed (2026-11-27)
-**Last updated:** 2026-11-27
+**Last updated:** 2026-12-01 (run command, log volume, scope and v0.2 plans)
 **Author:** Darwin
 
 ---
@@ -13,27 +13,28 @@
 
 I run a hardened AKS cluster from a private repo. Every setting in it was learned the hard way: measured, broken, and fixed against a real cluster. None of that is reusable, because it's wired to one platform's names, policies and network. This repo turns those lessons into a **public, reusable Terraform module** that creates an AKS cluster which is secure the moment it exists. Anyone who wants to turn a protection off has to say so in an input they can see.
 
-**Done (v0.1) when:** the module, its two submodules and two examples pass `terraform test` with mock providers in public CI; an integration run in my own subscription builds the minimal example, applies `manifests/`, and proves the protections (Entra-only sign-in, IMDS blocked for pods, audit rows arriving); and it's published with a README that says when to use Microsoft's module instead.
+**Done (v0.1) when:** the module, its two submodules and two examples pass `terraform test` with mock providers in public CI; an integration run in my own subscription builds the minimal example, applies `manifests/`, and proves the protections (Entra-only sign-in, run command refused, IMDS blocked for pods, audit rows arriving); and it's published with a README that says when to use Microsoft's module instead.
 
 ## 2. Scope
 
 **In scope (all of it in v0.1)**
 - Root module (standard module structure): one `azurerm_kubernetes_cluster` with its system node pool, the cluster identity when none is passed, optional diagnostic settings, optional security alerts, optional admin-group role assignments
 - `modules/workload-identity/`: a user-assigned identity and its federated credential(s) for named service accounts
-- `modules/workspace-audit-filter/`: a `WorkspaceTransforms` data collection rule that filters `AKSAuditAdmin` before storage
+- `modules/workspace-audit-filter/`: a `WorkspaceTransforms` data collection rule that filters `AKSAuditAdmin` before storage, with a wait on destroy so Azure doesn't refuse the rule's delete (the 409 from integration test 2)
 - `manifests/`: the cluster-wide IMDS deny rule and a per-namespace baseline policy, applied after the cluster exists ([ADR 002](docs/adr/002-in-cluster-objects-outside-terraform.md))
 - `examples/minimal/` (load-balancer outbound) and `examples/hub-spoke-udr/` (bring-your-own subnet, egress through a firewall)
 - `tests/*.tftest.hcl` with mock providers; integration tests run by hand ([ADR 003](docs/adr/003-testing-strategy.md))
 
 **Out of scope** (for v0.1; consumers add these beside the module)
 - User node pools, Windows nodes (impossible anyway: Cilium is Linux-only), node auto-provisioning
-- Private clusters, API server VNet integration, NAT gateway outbound types
+- Private clusters and API server VNet integration. **Private access is planned for v0.2**, after the design is chosen and tested on a real cluster. Private clusters can't use authorized IP ranges, which v0.1 requires, so that rule has to change too
+- NAT gateway outbound types
 - Flat pod networking (Azure CNI Pod Subnet, pods on VNet addresses). Overlay is fixed: it works in any VNet without address planning and is Microsoft's recommended default. Flat costs VNet address space for every pod and needs a second subnet with rights for the cluster identity; Cilium supports both. **Planned for v0.2**, after a lab test on a real cluster: an optional pod subnet input (empty keeps overlay), so adding it breaks no caller. Flat lets firewalls and NSGs see which pod made a connection
 - Ingress controllers, service mesh, Advanced Container Networking Services
 - Azure Policy add-on, Container Insights, Defender for Containers, ACR
 - Key Vault itself. The module enables the CSI driver; vaults belong to the workloads. A Key Vault alert written against such a vault must exclude `CertificateContactsGet` 403s: every `terraform plan` refreshes the vault, azurerm asks for its certificate contacts, and an identity without certificate rights is refused
 - Settings azurerm can't express yet (node SSH off, node resource group lockdown); they would need `azapi`
-- Refactoring my private repo onto this module (Option A: built fresh; adopting it later with `moved` blocks is optional, and only with a plan that shows moves and no replacements)
+- The changes that move my private repo to this module. They're made in that repo, not here. **This reverses part of Option A:** the module was still built fresh, but adopting it was originally optional. The phase 3 test rebuilt my own cluster with the module, so the private repo is moving to it and will pin a release tag
 
 ## 3. Stack & why
 
@@ -64,6 +65,7 @@ I run a hardened AKS cluster from a private repo. Every setting in it was learne
  │   Entra + Azure RBAC · local accounts off · OIDC issuer            │
  │   workload identity · Cilium (overlay) · authorized IP ranges      │
  │   Key Vault CSI driver (default on) · system node pool             │
+ │   run command (default off)                                        │
  │ cluster identity (only if none passed) ──role──► node subnet       │
  │ role assignments: RBAC Cluster Admin ──► admin groups   (if passed)│
  │ diagnostic setting: kube-audit-admin, guard ──► workspace (if passed)
@@ -76,25 +78,25 @@ I run a hardened AKS cluster from a private repo. Every setting in it was learne
    user-assigned identity                 ▲ data_collection_rule_id (set by caller)
    federated credential(s)                │
    (caller grants its roles)       modules/workspace-audit-filter
-                                     WorkspaceTransforms DCR: ~38 → ~0.6 MB/h
+                                     WorkspaceTransforms DCR: 33–38 → ~0.6 MB/h
 
  after apply, outside Terraform:  kubectl apply -f manifests/deny-imds.yaml
    CiliumClusterwideNetworkPolicy: no pod outside kube-system reaches 169.254.169.254
 ```
 
 **Key flows**
-1. **Create:** caller passes a resource group, a Kubernetes version and at least one authorized IP range. The module refuses an empty list, so there is no "public to everyone" API server.
+1. **Create:** caller passes a resource group, a Kubernetes version and at least one authorized IP range. The module refuses an empty list, so there is no "public to everyone" API server. The ranges limit direct connections only. Run command goes through the Azure API instead, so it's off by default.
 2. **People sign in:** `kubectl` gets an Entra token through kubelogin. The Azure RBAC webhook checks the caller's role assignments (for example the admin groups' RBAC Cluster Admin). No admin kubeconfig exists, and the module outputs none.
 3. **Pods reach Azure:** a pod's service account token, signed by the cluster's OIDC issuer, is swapped at Entra for a token of the workload identity whose federated credential matches issuer, subject and audience exactly. IMDS is closed to pods by the manifest, so the node's identities are out of reach.
 4. **Audit:** `kube-audit-admin` (changes; not a normal `kubectl` exec, which is a WebSocket `get`, only a SPDY one) and `guard` (sign-in and RBAC decisions) go to the caller's workspace. The filter submodule drops lease renewals and platform housekeeping before storage. The alerts query what's left.
 
 ## 5. Constraints
 
-- **Cost:** a module costs nothing; what it creates does. Defaults are the cheap ones (Free tier, one node, no paid add-ons). Two alerts cost about $0.50 a month each. **`kube-audit-admin` arrives at about 38 MB/hour on an idle one-node cluster**; through the filter it's about 0.6 MB/hour. Without the filter, it fills a small workspace's daily cap in hours. The interface says so next to the input.
+- **Cost:** a module costs nothing; what it creates does. Defaults are the cheap ones (Free tier, one node, no paid add-ons). Two alerts cost about $0.50 a month each. **`kube-audit-admin` measured 33–38 MB/hour on idle one-node clusters**; through the filter it's about 0.6 MB/hour. Without the filter, it fills a small workspace's daily cap in hours. The interface says so next to the input.
 - **Existing systems to fit:** none. The module must work in an empty subscription (minimal example) and in a hub-spoke landing zone (UDR example), and fit inside common policy sets (named node resource group available, tags on cluster **and** node pool, because cluster tags don't reach node pools).
 - **Security / data boundary:**
   - Public repo: no tenant, subscription or client IDs, emails, employer details, or names from my private platform in any file, commit, PR or workflow log. Examples use placeholders. Scanned before every commit.
   - Nothing copied from my private repo. Its settings are rewritten generically from the lessons.
   - No Azure credentials in any workflow ([ADR 003](docs/adr/003-testing-strategy.md)).
   - **The public repo's own security** (designed now, applied in phase 4): a ruleset on `main` (pull request required, signed commits, linear history, required status checks, no force push or deletion); secret scanning with push protection; every action pinned to a full commit SHA with the version in a comment; `permissions: {}` at workflow level, `contents: read` per job; Dependabot for actions and the provider; outside contributors' workflow runs need approval.
-- **Deadline / milestones:** none. Phases: **1 design (this)** → 2 build (local) → 3 optional consumer test → 4 publish → 5 verify.
+- **Deadline / milestones:** none. Phases for v0.1: **1 design (this)** → 2 build (local) → 3 consumer test (rebuilt my own cluster) → 4 fixes, integration tests and publish → 5 verify. Then v0.2: flat pod networking and private access, each tested on a real cluster first.

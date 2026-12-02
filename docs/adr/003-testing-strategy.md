@@ -16,7 +16,7 @@ A security module's claims ("local accounts are off", "an empty IP list is refus
 - **Unit tests, in public CI, on every pull request:** `tests/*.tftest.hcl` with `mock_provider "azurerm"` and `command = plan`. They check:
   - **The always-on settings** (`local_account_disabled`, Azure RBAC, OIDC, workload identity, Cilium data plane and policy, no admin groups, `temporary_name_for_rotation`) are set in the plan, whatever the inputs;
   - **Every refusal** with `expect_failures`: empty or `/0` authorized ranges, `kube-audit` in categories, `userDefinedRouting` without a subnet, alerts without `kube-audit-admin`, bad names, a DNS IP outside the service range;
-  - **Each switch and optional tier:** Key Vault CSI off; diagnostics and alerts created only when passed; the cluster identity and its subnet grant created only when none is passed; admin role assignments, one per group;
+  - **Each switch and optional tier:** Key Vault CSI off; run command off by default or when null, and on only when asked; diagnostics and alerts created only when passed; the cluster identity and its subnet grant created only when none is passed; admin role assignments, one per group;
   - **Outputs:** no kubeconfig output exists; the issuer output is sensitive;
   - **Every example and the integration setup plans,** with sample inputs. `terraform validate` isn't enough: input values are unknown then, so it can't see a sensitive `for_each` key or a `count` that isn't known at plan time;
   - **Submodules:** one federated credential per service account with the exact subject; the filter query contains none of the forms transformations reject (`iff`, `not(`, `dynamic(`).
@@ -24,6 +24,7 @@ A security module's claims ("local accounts are off", "an empty IP list is refus
 - **CI jobs:** `terraform fmt -check`; `terraform validate` on the **floor version** (1.9.x) and on the current pinned version, for the root, both submodules and both examples; `terraform test` on the current version (mocks need 1.7, `override_during` 1.11, so tests run newer than the floor); tflint; checkov on Terraform and `manifests/`; gitleaks. Actions pinned to full SHAs.
 - **Integration tests, outside CI, run by the maintainer** in their own subscription: two setups with the real provider, steps in [`tests/integration/`](../../tests/integration/README.md). The first, `examples/minimal/`, covers the defaults. The second, `tests/integration/full/`, covers what that example doesn't: a module-created identity on a passed subnet, alerts that email, the audit filter applied for real with its volume measured before and after, and the namespace baseline. Between them they check:
   - `az aks get-credentials --admin` is refused;
+  - run command is refused, for someone who holds both Azure actions it needs;
   - an Entra user without a role is refused, and with one is allowed;
   - IMDS times out from a normal pod and answers a hostNetwork pod;
   - with diagnostics on, an exec over SPDY lands in `AKSAuditAdmin` as verb `create`, and a normal (WebSocket) one doesn't: the alert's documented limit;

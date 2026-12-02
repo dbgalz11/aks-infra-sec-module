@@ -96,7 +96,7 @@ resource "azurerm_subnet_network_security_group_association" "nodes" {
 # ---------------------------------------------------------------- logs and email
 
 # The cap is the safety net if the filter doesn't work: at 1 GB a day, the raw
-# volume (about 38 MB an hour) fits, and a mistake can't run up a bill. Azure can
+# volume (33-38 MB an hour) fits, and a mistake can't run up a bill. Azure can
 # overshoot a cap a little.
 resource "azurerm_log_analytics_workspace" "this" {
   name                = local.workspace_name

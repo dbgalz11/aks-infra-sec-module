@@ -34,7 +34,7 @@ variable "kubernetes_version" {
 }
 
 variable "api_server_authorized_ip_ranges" {
-  description = "CIDR ranges the public API server answers. At least one; no /0. With userDefinedRouting, include the firewall's public IP."
+  description = "CIDR ranges that can connect directly to the public API server. At least one; no /0. They don't limit run command (run_command_enabled). With userDefinedRouting, include the firewall's public IP."
   type        = list(string)
   # Plans print "(sensitive value)" instead of the caller's own IP addresses.
   sensitive = true
@@ -65,6 +65,14 @@ variable "dns_prefix" {
     condition     = var.dns_prefix == null ? true : can(regex("^[a-zA-Z0-9]([a-zA-Z0-9-]{0,52}[a-zA-Z0-9])?$", var.dns_prefix))
     error_message = "dns_prefix must be 1-54 characters of letters, digits and '-', and start and end with a letter or digit."
   }
+}
+
+variable "run_command_enabled" {
+  description = "Allow az aks command invoke, which runs kubectl and helm in the cluster through the Azure API. api_server_authorized_ip_ranges doesn't limit it. Off by default; Azure's own default is on."
+  type        = bool
+  default     = false
+  # Null means the default (off), never Azure's default (on).
+  nullable = false
 }
 
 variable "sku_tier" {

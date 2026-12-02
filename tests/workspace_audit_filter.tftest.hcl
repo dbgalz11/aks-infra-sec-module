@@ -4,6 +4,13 @@
 
 mock_provider "azurerm" {
   override_during = plan
+
+  # A fixed ID, known at plan, so the destroy wait's link to the rule can be checked.
+  mock_resource "azurerm_monitor_data_collection_rule" {
+    defaults = {
+      id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-logs/providers/Microsoft.Insights/dataCollectionRules/dcr-example-transforms"
+    }
+  }
 }
 
 variables {
@@ -51,6 +58,84 @@ run "filters_aks_audit_admin" {
     condition     = strcontains(output.transform_kql, "fUser in (\"aksService\", \"masterclient\")")
     error_message = "The default platform users must be written into the query."
   }
+
+  # The destroy wait (see main.tf). Its order can't be checked in a plan; the offline
+  # graph check and the integration run do that.
+  assert {
+    condition     = time_sleep.destroy_wait.destroy_duration == "120s" && time_sleep.destroy_wait.create_duration == null
+    error_message = "The rule needs a 120 s wait on destroy, and none on create."
+  }
+
+  assert {
+    condition     = time_sleep.destroy_wait.triggers["data_collection_rule_id"] == azurerm_monitor_data_collection_rule.this.id
+    error_message = "The wait must depend on the rule."
+  }
+
+  assert {
+    condition     = output.data_collection_rule_id == azurerm_monitor_data_collection_rule.this.id
+    error_message = "The output must be the rule's ID."
+  }
+}
+
+run "custom_destroy_wait" {
+  command = plan
+  module {
+    source = "./modules/workspace-audit-filter"
+  }
+  variables {
+    destroy_wait_seconds = 300
+  }
+  assert {
+    condition     = time_sleep.destroy_wait.destroy_duration == "300s"
+    error_message = "destroy_wait_seconds must set the wait."
+  }
+}
+
+run "destroy_wait_can_be_turned_off" {
+  command = plan
+  module {
+    source = "./modules/workspace-audit-filter"
+  }
+  variables {
+    destroy_wait_seconds = 0
+  }
+  assert {
+    condition     = time_sleep.destroy_wait.destroy_duration == "0s"
+    error_message = "0 must turn the wait off."
+  }
+}
+
+run "refuses_a_fractional_destroy_wait" {
+  command = plan
+  module {
+    source = "./modules/workspace-audit-filter"
+  }
+  variables {
+    destroy_wait_seconds = 1.5
+  }
+  expect_failures = [var.destroy_wait_seconds]
+}
+
+run "refuses_a_destroy_wait_over_30_minutes" {
+  command = plan
+  module {
+    source = "./modules/workspace-audit-filter"
+  }
+  variables {
+    destroy_wait_seconds = 1801
+  }
+  expect_failures = [var.destroy_wait_seconds]
+}
+
+run "refuses_a_negative_destroy_wait" {
+  command = plan
+  module {
+    source = "./modules/workspace-audit-filter"
+  }
+  variables {
+    destroy_wait_seconds = -1
+  }
+  expect_failures = [var.destroy_wait_seconds]
 }
 
 run "custom_platform_users" {

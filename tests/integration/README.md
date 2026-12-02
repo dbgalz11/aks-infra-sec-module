@@ -12,6 +12,18 @@ The unit tests in `tests/` prove what Terraform will ask Azure for. Only a real 
 ## Before you start
 
 - **Both tests create a public IP and a virtual network,** which some subscriptions refuse by policy. In test 1 both are in the node resource group AKS creates, and in test 2 the public IP is. An exemption on your own resource group doesn't cover that group. Use a subscription where they're allowed.
+- **Register the resource providers.** azurerm 5 registers none by default, and a new subscription may not have them all. The tests use `Microsoft.ContainerService`, `Microsoft.Compute`, `Microsoft.Network`, `Microsoft.ManagedIdentity`, `Microsoft.OperationalInsights` and `Microsoft.Insights`. For each one, this should print `Registered`:
+
+  ```bash
+  az provider show --namespace <provider> --query registrationState -o tsv
+  ```
+
+  If it doesn't, register it. All six took about 2 minutes in the maintainer's subscription. Running the tests with one missing hasn't been tried.
+
+  ```bash
+  az provider register --namespace <provider> --wait
+  ```
+
 - **If policy requires tags on resource groups,** set `tags`. AKS copies the cluster's tags to the node resource group.
 - Start with no `.terraform.lock.hcl`, as a new caller would, so `terraform init` picks the newest azurerm in range.
 - Don't reuse an existing workspace for test 2: a workspace takes only one workspace rule.
@@ -27,6 +39,18 @@ The unit tests in `tests/` prove what Terraform will ask Azure for. Only a real 
 
 3. Check:
    - [ ] `az aks get-credentials --admin` is refused: there are no local accounts.
+   - [ ] Run command is off. This prints `true`:
+
+     ```bash
+     az aks show -g <resource group> -n <cluster> --query apiServerAccessProfile.disableRunCommand -o tsv
+     ```
+
+   - [ ] Run command is refused. Use an account with **both** `Microsoft.ContainerService/managedClusters/runcommand/action` and `Microsoft.ContainerService/managedClusters/commandResults/read` on the cluster (Owner and Contributor include them). **A missing-permission error doesn't count:** it doesn't show that run command is off. Neither does a timeout or a sign-in error. Microsoft doesn't appear to document the error for this, so record the one you get, without any IDs. It must say that run command is disabled:
+
+     ```bash
+     az aks command invoke -g <resource group> -n <cluster> --command "kubectl get namespaces"
+     ```
+
    - [ ] As a member of the admin group, `kubectl get nodes` works.
    - [ ] As an Entra user with no role on the cluster, `kubectl get nodes` answers **Forbidden**. A timeout or a sign-in error doesn't count: neither reached the authorization check. Use that user's own `AZURE_CONFIG_DIR` and a copy of the kubeconfig set to sign in through the Azure CLI (`kubelogin convert-kubeconfig -l azurecli`). The file holds no credential, and this user can't download their own.
    - [ ] IMDS is closed to a normal pod and open to a hostNetwork pod. The first command prints `000` (no answer), the second `200`:
@@ -50,6 +74,7 @@ The unit tests in `tests/` prove what Terraform will ask Azure for. Only a real 
    - [ ] **The first apply creates the cluster.** The module creates the identity, grants it the subnet role, then creates the cluster. A subnet permission error here means the new role wasn't active yet. Record the error before you apply again.
    - [ ] **Both alerts are created.** The workspace is new and `AKSAuditAdmin` has no data yet, and Azure checks an alert's query when it creates the alert.
 2. Get credentials and apply `deny-imds.yaml` (from this folder: `../../../manifests/deny-imds.yaml`). Check that Azure emailed the address to say it was added to the action group.
+   - [ ] **The alert address is Verified in the action group.** Check this now, not when you test the alerts. Azure emails a one-time passcode, which must be entered **within 30 minutes of the action group being saved**. If it expires, open the action group in the portal and select **Resend**. An address that's already verified in the same tenant doesn't need another passcode. Where Microsoft enforces this (the rollout started as early as July 17, 2026), an unverified address gets no alerts or test notifications ([Microsoft Learn](https://learn.microsoft.com/azure/azure-monitor/alerts/action-groups#notification-types)). **Don't start the alert checks until it's Verified.**
 
 ### Measure the raw volume
 
@@ -62,7 +87,7 @@ The unit tests in `tests/` prove what Terraform will ask Azure for. Only a real 
    | order by TimeGenerated asc
    ```
 
-   - [ ] Record the second full hour (documented: about 38 MB).
+   - [ ] Record the second full hour (documented: 33–38 MB).
 
 ### Turn the filter on
 
@@ -172,5 +197,5 @@ Run the probes **before and after** applying the baseline. A connection that nev
 
 13. Run `terraform plan`.
     - [ ] It shows **No changes**.
-14. Run `terraform destroy`.
-    - [ ] It finishes in one run, and the test's resource group and the node resource group are both gone.
+14. Run `terraform destroy`. It pauses for about 2 minutes after the workspace is deleted: that's the filter's destroy wait (`destroy_wait_seconds`).
+    - [ ] It finishes in one run, with no `409`, and the test's resource group and the node resource group are both gone.

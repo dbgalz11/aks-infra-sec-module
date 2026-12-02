@@ -1,7 +1,7 @@
 # The smallest call: a cluster in a new resource group, with a VNet AKS manages and a
 # public IP for egress. Still secure by default: Entra-only sign-in, no admin
-# certificate, Cilium network policy, workload identity, and an API server that
-# answers only your ranges.
+# certificate, Cilium network policy, workload identity, run command off, and an API
+# server that accepts direct connections only from your ranges.
 #
 #   terraform init
 #   terraform apply
@@ -9,7 +9,9 @@
 #   kubectl apply -f ../../manifests/deny-imds.yaml      # before any workload
 #   kubectl apply -n <namespace> -f ../../manifests/namespace-baseline/   # each namespace
 #
-# The subscription comes from ARM_SUBSCRIPTION_ID (or az account set).
+# The subscription comes from ARM_SUBSCRIPTION_ID (or az account set). Its resource
+# providers must already be registered: azurerm 5 registers none by default
+# (tests/integration/README.md, "Before you start").
 
 terraform {
   required_version = ">= 1.9"

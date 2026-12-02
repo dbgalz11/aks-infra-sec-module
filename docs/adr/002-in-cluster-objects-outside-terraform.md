@@ -14,7 +14,7 @@ The obvious way to create them is the `kubernetes` (or `helm`) provider, in the 
 
 - **A provider can't be configured from a resource that doesn't exist yet.** Its `host` and credentials come from the cluster's attributes, which are unknown on the first plan. Terraform's own documentation warns against configuring a provider from a resource managed in the same configuration: it may plan with an unconfigured provider, fail, or work by accident.
 - **Credentials are harder than usual here, by design.** Local accounts are off, so there's no client certificate. The provider would need kubelogin's exec plugin and an Entra identity with an Azure RBAC data role, granted (and propagated) before the provider connects.
-- **The API server answers only authorized ranges.** Whatever runs `apply` must be inside them, which ties a module's apply to the caller's network.
+- **The API server accepts direct connections only from authorized ranges.** These providers connect directly, so whatever runs `apply` must be inside them, which ties a module's apply to the caller's network.
 - **A module containing provider configuration** can't be used with `count`, `for_each` or `depends_on`, and providers inside modules are discouraged by Terraform.
 - **The Cilium rule needs Cilium's CRDs,** which exist only once the data plane is running on nodes.
 
