@@ -41,3 +41,16 @@ resource "azurerm_role_assignment" "cluster_subnet" {
   principal_type       = "ServicePrincipal"
   description          = "AKS cluster identity for ${var.name}: read and join the node subnet."
 }
+
+# The same grant on the pod subnet, when one is passed (ADR 004): AKS hands out pod
+# addresses from it. Same role, same nested count, same plan-time rule for the ID.
+resource "azurerm_role_assignment" "cluster_pod_subnet" {
+  count = local.create_cluster_identity ? (var.pod_subnet_id != null ? 1 : 0) : 0
+
+  scope                = var.pod_subnet_id
+  role_definition_name = startswith(var.cluster_identity_subnet_role, "/") ? null : var.cluster_identity_subnet_role
+  role_definition_id   = startswith(var.cluster_identity_subnet_role, "/") ? var.cluster_identity_subnet_role : null
+  principal_id         = azurerm_user_assigned_identity.cluster[0].principal_id
+  principal_type       = "ServicePrincipal"
+  description          = "AKS cluster identity for ${var.name}: read and join the pod subnet."
+}

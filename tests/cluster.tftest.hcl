@@ -188,7 +188,7 @@ run "defaults" {
   }
 
   assert {
-    condition     = length(azurerm_user_assigned_identity.cluster) == 1 && length(azurerm_role_assignment.cluster_subnet) == 0
+    condition     = length(azurerm_user_assigned_identity.cluster) == 1 && length(azurerm_role_assignment.cluster_subnet) == 0 && length(azurerm_role_assignment.cluster_pod_subnet) == 0
     error_message = "With no identity and no subnet, the module creates an identity and grants it nothing."
   }
 
@@ -459,5 +459,220 @@ run "outputs" {
   assert {
     condition     = !strcontains(file("${path.module}/outputs.tf"), "output \"kube_")
     error_message = "The module must not output a kubeconfig."
+  }
+}
+
+# ---------------------------------------------------------------- v0.2: a v0.1 call is unchanged
+
+# The same inputs as every run above (public, overlay). Leaving both v0.2 inputs out
+# must give exactly v0.1's cluster.
+run "v01_call_is_unchanged" {
+  command = plan
+
+  assert {
+    condition = (
+      azurerm_kubernetes_cluster.this.network_profile[0].network_plugin == "azure" &&
+      azurerm_kubernetes_cluster.this.network_profile[0].network_plugin_mode == "overlay" &&
+      azurerm_kubernetes_cluster.this.network_profile[0].pod_cidr == "10.244.0.0/16" &&
+      azurerm_kubernetes_cluster.this.default_node_pool[0].pod_subnet_id == null
+    )
+    error_message = "Without pod_subnet_id the cluster must stay overlay, with pod_cidr, exactly as in v0.1."
+  }
+
+  assert {
+    condition = (
+      azurerm_kubernetes_cluster.this.private_cluster_enabled == false &&
+      local.private_dns_zone_id == null &&
+      azurerm_kubernetes_cluster.this.private_cluster_public_fqdn_enabled == false
+    )
+    error_message = "Without private_cluster the API server must stay public, as in v0.1."
+  }
+
+  assert {
+    condition     = nonsensitive(azurerm_kubernetes_cluster.this.api_server_access_profile[0].authorized_ip_ranges == toset(["203.0.113.10/32"]))
+    error_message = "A public cluster must keep its authorized ranges."
+  }
+
+  assert {
+    condition     = output.private_fqdn == null
+    error_message = "private_fqdn must be null for a public cluster."
+  }
+}
+
+# ---------------------------------------------------------------- v0.2: pod subnet (ADR 004)
+
+run "pod_subnet_with_a_created_identity" {
+  command = plan
+
+  variables {
+    vnet_subnet_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-network/providers/Microsoft.Network/virtualNetworks/vnet-example/subnets/snet-nodes"
+    pod_subnet_id  = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-network/providers/Microsoft.Network/virtualNetworks/vnet-example/subnets/snet-pods"
+  }
+
+  assert {
+    condition = (
+      azurerm_kubernetes_cluster.this.network_profile[0].network_plugin == "azure" &&
+      local.network_plugin_mode == null &&
+      local.pod_cidr == null
+    )
+    # Checked on what the module sends: the fake provider fills in any attribute AKS
+    # would compute, so the planned resource can't show a null.
+    error_message = "With a pod subnet the cluster must be Azure CNI with no overlay mode and no pod_cidr."
+  }
+
+  assert {
+    condition = (
+      azurerm_kubernetes_cluster.this.network_profile[0].network_data_plane == "cilium" &&
+      azurerm_kubernetes_cluster.this.network_profile[0].network_policy == "cilium"
+    )
+    error_message = "Cilium must stay the data plane and policy engine with a pod subnet."
+  }
+
+  assert {
+    condition     = azurerm_kubernetes_cluster.this.default_node_pool[0].pod_subnet_id == var.pod_subnet_id
+    error_message = "The node pool must use the pod subnet."
+  }
+
+  assert {
+    condition = (
+      length(azurerm_role_assignment.cluster_subnet) == 1 &&
+      length(azurerm_role_assignment.cluster_pod_subnet) == 1 &&
+      azurerm_role_assignment.cluster_pod_subnet[0].scope == var.pod_subnet_id &&
+      azurerm_role_assignment.cluster_pod_subnet[0].role_definition_name == "Network Contributor"
+    )
+    error_message = "A created identity must get the subnet role on the node subnet and on the pod subnet, and nothing wider."
+  }
+}
+
+run "pod_subnet_custom_role_by_id" {
+  command = plan
+
+  variables {
+    vnet_subnet_id               = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-network/providers/Microsoft.Network/virtualNetworks/vnet-example/subnets/snet-nodes"
+    pod_subnet_id                = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-network/providers/Microsoft.Network/virtualNetworks/vnet-example/subnets/snet-pods"
+    cluster_identity_subnet_role = "/subscriptions/00000000-0000-0000-0000-000000000000/providers/Microsoft.Authorization/roleDefinitions/00000000-0000-0000-0000-000000000001"
+  }
+
+  assert {
+    condition     = azurerm_role_assignment.cluster_pod_subnet[0].role_definition_id == var.cluster_identity_subnet_role
+    error_message = "The pod subnet grant must use the same custom role as the node subnet."
+  }
+}
+
+run "pod_subnet_with_a_passed_identity" {
+  command = plan
+
+  variables {
+    cluster_identity = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-identity/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-example" }
+    vnet_subnet_id   = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-network/providers/Microsoft.Network/virtualNetworks/vnet-example/subnets/snet-nodes"
+    pod_subnet_id    = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-network/providers/Microsoft.Network/virtualNetworks/vnet-example/subnets/snet-pods"
+  }
+
+  assert {
+    condition     = length(azurerm_role_assignment.cluster_subnet) == 0 && length(azurerm_role_assignment.cluster_pod_subnet) == 0
+    error_message = "A passed identity gets nothing from the module, on either subnet."
+  }
+}
+
+# ---------------------------------------------------------------- v0.2: private API server (ADR 005)
+
+run "private_cluster_with_the_system_zone" {
+  command = plan
+
+  variables {
+    api_server_authorized_ip_ranges = null
+    cluster_identity                = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-identity/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-example" }
+    vnet_subnet_id                  = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-network/providers/Microsoft.Network/virtualNetworks/vnet-example/subnets/snet-nodes"
+    private_cluster                 = {}
+  }
+
+  assert {
+    condition = (
+      azurerm_kubernetes_cluster.this.private_cluster_enabled == true &&
+      azurerm_kubernetes_cluster.this.private_dns_zone_id == "System"
+    )
+    error_message = "private_cluster = {} must make a private cluster with AKS's own DNS zone."
+  }
+
+  assert {
+    condition     = azurerm_kubernetes_cluster.this.private_cluster_public_fqdn_enabled == false
+    error_message = "A private cluster must never get a public DNS name."
+  }
+
+  assert {
+    condition     = length(azurerm_kubernetes_cluster.this.api_server_access_profile) == 0
+    error_message = "A private cluster must send no authorized ranges."
+  }
+
+  assert {
+    condition     = azurerm_kubernetes_cluster.this.run_command_enabled == false
+    error_message = "Run command must stay off for a private cluster too."
+  }
+
+  assert {
+    condition     = output.private_fqdn != null
+    error_message = "private_fqdn must be set for a private cluster."
+  }
+
+  assert {
+    condition     = length(azurerm_user_assigned_identity.cluster) == 0 && length(azurerm_role_assignment.cluster_subnet) == 0
+    error_message = "A private cluster uses the passed identity, and the module grants nothing."
+  }
+}
+
+run "private_cluster_with_your_own_zone" {
+  command = plan
+
+  variables {
+    api_server_authorized_ip_ranges = null
+    cluster_identity                = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-identity/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-example" }
+    vnet_subnet_id                  = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-network/providers/Microsoft.Network/virtualNetworks/vnet-example/subnets/snet-nodes"
+    private_cluster = {
+      private_dns_zone_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-dns/providers/Microsoft.Network/privateDnsZones/team1.privatelink.eastus2.azmk8s.io"
+    }
+  }
+
+  assert {
+    condition     = azurerm_kubernetes_cluster.this.private_dns_zone_id == var.private_cluster.private_dns_zone_id
+    error_message = "Your own zone must reach the cluster."
+  }
+}
+
+run "private_cluster_accepts_an_empty_range_list" {
+  command = plan
+
+  variables {
+    api_server_authorized_ip_ranges = []
+    cluster_identity                = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-identity/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-example" }
+    vnet_subnet_id                  = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-network/providers/Microsoft.Network/virtualNetworks/vnet-example/subnets/snet-nodes"
+    private_cluster                 = { private_dns_zone_id = null }
+  }
+
+  assert {
+    condition     = azurerm_kubernetes_cluster.this.private_dns_zone_id == "System"
+    error_message = "A null zone must mean System, and an empty range list must be accepted with private_cluster."
+  }
+}
+
+run "private_and_pod_subnet_together" {
+  command = plan
+
+  variables {
+    api_server_authorized_ip_ranges = null
+    cluster_identity                = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-identity/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-example" }
+    vnet_subnet_id                  = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-network/providers/Microsoft.Network/virtualNetworks/vnet-example/subnets/snet-nodes"
+    pod_subnet_id                   = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-network/providers/Microsoft.Network/virtualNetworks/vnet-example/subnets/snet-pods"
+    private_cluster                 = {}
+    outbound_type                   = "userDefinedRouting"
+  }
+
+  assert {
+    condition = (
+      azurerm_kubernetes_cluster.this.private_cluster_enabled == true &&
+      local.network_plugin_mode == null &&
+      azurerm_kubernetes_cluster.this.default_node_pool[0].pod_subnet_id == var.pod_subnet_id &&
+      azurerm_kubernetes_cluster.this.network_profile[0].outbound_type == "userDefinedRouting"
+    )
+    error_message = "A private cluster with a pod subnet and UDR must plan with all three."
   }
 }

@@ -1,0 +1,10 @@
+# Copy to terraform.tfvars (git-ignored) and fill in. All values below are placeholders.
+kubernetes_version   = "1.36"
+cluster_admin_groups = { admins = "00000000-0000-0000-0000-000000000000" }
+
+# true when you need kubectl through Azure Bastion (see ../README.md). Costs while it exists.
+bastion_enabled = false
+
+# location           = "eastus2"
+# identity_vnet_role = "Network Contributor" # or a narrower role, for open question 11
+# tags               = { environment = "test" } # if your policies require tags

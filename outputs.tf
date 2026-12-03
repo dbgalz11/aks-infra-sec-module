@@ -22,8 +22,13 @@ output "name" {
 }
 
 output "fqdn" {
-  description = "The public API server's name. It accepts direct connections only from the authorized IP ranges, which don't limit run command (run_command_enabled)."
+  description = "The public API server's name. It accepts direct connections only from the authorized IP ranges, which don't limit run command (run_command_enabled). Empty for a private cluster, which has no public name."
   value       = azurerm_kubernetes_cluster.this.fqdn
+}
+
+output "private_fqdn" {
+  description = "The private API server's name, or null for a public cluster. It resolves only through the private DNS zone, on networks linked to it."
+  value       = var.private_cluster == null ? null : azurerm_kubernetes_cluster.this.private_fqdn
 }
 
 output "node_resource_group" {

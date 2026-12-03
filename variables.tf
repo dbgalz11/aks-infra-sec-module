@@ -33,24 +33,67 @@ variable "kubernetes_version" {
   }
 }
 
+# ---------------------------------------------------------------- API server access
+# Exactly one of these: authorized ranges (public API server) or private_cluster.
+
 variable "api_server_authorized_ip_ranges" {
-  description = "CIDR ranges that can connect directly to the public API server. At least one; no /0. They don't limit run command (run_command_enabled). With userDefinedRouting, include the firewall's public IP."
+  description = "CIDR ranges that can connect directly to the public API server. Required (at least one, no /0) unless private_cluster is set, and refused when it is. They don't limit run command (run_command_enabled). With userDefinedRouting, include the firewall's public IP."
   type        = list(string)
+  default     = null
   # Plans print "(sensitive value)" instead of the caller's own IP addresses.
   sensitive = true
 
-  # AKS reads an empty list as "no restriction", so empty is refused rather than
-  # allowed to open the API server to everyone.
+  # Public cluster: AKS reads an empty list as "no restriction", so empty (or no list)
+  # is refused rather than allowed to open the API server to everyone.
   validation {
-    condition     = length(var.api_server_authorized_ip_ranges) > 0
-    error_message = "api_server_authorized_ip_ranges needs at least one range: an empty list leaves the API server open to the internet."
+    condition     = var.private_cluster != null || (var.api_server_authorized_ip_ranges == null ? 0 : length(var.api_server_authorized_ip_ranges)) > 0
+    error_message = "api_server_authorized_ip_ranges needs at least one range: an empty list leaves the public API server open to the internet. (Or set private_cluster for a private API server.)"
+  }
+
+  # Private cluster: the ranges only apply to a public API server, so passing them
+  # would look like protection and do nothing.
+  validation {
+    condition     = var.private_cluster == null || (var.api_server_authorized_ip_ranges == null ? 0 : length(var.api_server_authorized_ip_ranges)) == 0
+    error_message = "api_server_authorized_ip_ranges can't be used with private_cluster: authorized ranges only apply to a public API server. Remove them."
   }
 
   validation {
-    condition = alltrue([
+    condition = var.api_server_authorized_ip_ranges == null ? true : alltrue([
       for r in var.api_server_authorized_ip_ranges : can(cidrhost(r, 0)) && !endswith(r, "/0")
     ])
     error_message = "Each authorized range must be a CIDR with a prefix (for example 203.0.113.10/32), and none may be /0."
+  }
+}
+
+# An object, so "private or not" is a plain null check, and the zone can default.
+variable "private_cluster" {
+  description = "Make the API server private: a private endpoint in the node subnet, no public endpoint and no public DNS name. { private_dns_zone_id = \"System\" } (AKS's own zone) or your own privatelink.<region>.azmk8s.io zone's ID. Needs vnet_subnet_id and cluster_identity, and no authorized ranges. Null keeps a public API server. Create-time only."
+  type = object({
+    private_dns_zone_id = optional(string, "System")
+  })
+  default = null
+
+  # "None" is refused: AKS needs the public name for it, and the module always turns
+  # the public name off.
+  validation {
+    condition = var.private_cluster == null ? true : (
+      var.private_cluster.private_dns_zone_id == "System" ||
+      can(regex("(?i)^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft\\.Network/privateDnsZones/([a-z0-9-]{1,32}\\.)?privatelink\\.[a-z0-9]+\\.azmk8s\\.io$", var.private_cluster.private_dns_zone_id))
+    )
+    error_message = "private_cluster.private_dns_zone_id must be \"System\" or the resource ID of a private DNS zone named privatelink.<region>.azmk8s.io (or <subzone>.privatelink.<region>.azmk8s.io). \"None\" isn't allowed: it needs a public DNS name."
+  }
+
+  # Cross-input (Terraform 1.9): "your own network" is a VNet you can connect to.
+  validation {
+    condition     = var.private_cluster == null || var.vnet_subnet_id != null
+    error_message = "private_cluster needs vnet_subnet_id: the private endpoint goes in your node subnet, in a VNet your network can reach. The AKS-managed VNet isn't one."
+  }
+
+  # The identity needs rights on the whole VNet (the zone link) and on your own zone.
+  # The module grants roles on subnets only, so the caller grants these.
+  validation {
+    condition     = var.private_cluster == null || var.cluster_identity != null
+    error_message = "private_cluster needs cluster_identity: AKS links the private DNS zone to your VNet, which needs virtualNetworks/join/action on the VNet (and Private DNS Zone Contributor on your own zone). The module doesn't grant roles beyond a subnet, so pass an identity that already has them."
   }
 }
 
@@ -163,13 +206,42 @@ variable "default_node_pool" {
 # ---------------------------------------------------------------- network
 
 variable "vnet_subnet_id" {
-  description = "Subnet for the nodes. Null lets AKS create and manage a VNet. With overlay the subnet holds only node addresses."
+  description = "Subnet for the nodes. Null lets AKS create and manage a VNet. With overlay the subnet holds only node addresses; with private_cluster it also holds the API server's private endpoint."
   type        = string
   default     = null
 
   validation {
     condition     = var.vnet_subnet_id == null ? true : can(regex("(?i)^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft\\.Network/virtualNetworks/[^/]+/subnets/[^/]+$", var.vnet_subnet_id))
     error_message = "vnet_subnet_id must be a subnet resource ID (/subscriptions/.../virtualNetworks/<vnet>/subnets/<subnet>)."
+  }
+}
+
+variable "pod_subnet_id" {
+  description = "Subnet for pod addresses (Azure CNI Pod Subnet, dynamic IP allocation): pods get VNet addresses, so firewalls and NSGs can see which pod connected. Null keeps overlay. Needs vnet_subnet_id, in the same VNet, and a different subnet. network.pod_cidr isn't used. Create-time only."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.pod_subnet_id == null ? true : can(regex("(?i)^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft\\.Network/virtualNetworks/[^/]+/subnets/[^/]+$", var.pod_subnet_id))
+    error_message = "pod_subnet_id must be a subnet resource ID (/subscriptions/.../virtualNetworks/<vnet>/subnets/<subnet>)."
+  }
+
+  # Cross-input (Terraform 1.9): the pod subnet must sit beside your node subnet.
+  validation {
+    condition     = var.pod_subnet_id == null || var.vnet_subnet_id != null
+    error_message = "pod_subnet_id needs vnet_subnet_id: the pod subnet must be in the same VNet as your node subnet."
+  }
+
+  validation {
+    condition     = var.pod_subnet_id == null || var.vnet_subnet_id == null ? true : lower(var.pod_subnet_id) != lower(var.vnet_subnet_id)
+    error_message = "pod_subnet_id must be a different subnet from vnet_subnet_id."
+  }
+
+  # Everything before "/subnets/" is the VNet's ID. When either ID isn't known at plan
+  # time, Terraform checks this at apply instead.
+  validation {
+    condition     = var.pod_subnet_id == null || var.vnet_subnet_id == null ? true : lower(split("/subnets/", var.pod_subnet_id)[0]) == lower(split("/subnets/", var.vnet_subnet_id)[0])
+    error_message = "pod_subnet_id must be in the same VNet as vnet_subnet_id."
   }
 }
 
@@ -237,7 +309,7 @@ variable "cluster_identity" {
 }
 
 variable "cluster_identity_subnet_role" {
-  description = "Role the module grants its own identity on vnet_subnet_id (only when it creates the identity and a subnet is passed). A built-in role name, or a role definition ID starting with '/'."
+  description = "Role the module grants its own identity on vnet_subnet_id, and on pod_subnet_id when passed (only when it creates the identity). A built-in role name, or a role definition ID starting with '/'."
   type        = string
   default     = "Network Contributor"
   nullable    = false

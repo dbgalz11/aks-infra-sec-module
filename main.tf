@@ -19,6 +19,13 @@ locals {
 
   # The name allows '_' and 63 characters; a DNS prefix allows neither.
   dns_prefix = coalesce(var.dns_prefix, trim(substr(replace(var.name, "_", "-"), 0, 54), "-"))
+
+  # What the cluster is sent for the v0.2 choices. Locals, so the tests can check what
+  # is sent: AKS fills these attributes in when they're left out, so the planned
+  # resource can't show a null.
+  network_plugin_mode = var.pod_subnet_id == null ? "overlay" : null
+  pod_cidr            = var.pod_subnet_id == null ? var.network.pod_cidr : null
+  private_dns_zone_id = var.private_cluster == null ? null : var.private_cluster.private_dns_zone_id
 }
 
 # The tenant Terraform runs in: AKS's Entra integration needs it.
@@ -26,7 +33,7 @@ data "azurerm_client_config" "current" {}
 
 resource "azurerm_kubernetes_cluster" "this" {
   # Out of scope for v0.1 (DESIGN.md §2), or the caller's choice through an input:
-  #checkov:skip=CKV_AZURE_115:Public API server. Direct connections are limited to the required authorized IP ranges, and run command is off by default. Private clusters are out of scope for v0.1.
+  #checkov:skip=CKV_AZURE_115:Public by default, private through private_cluster. A public API server takes direct connections only from the required authorized IP ranges, and run command is off by default.
   #checkov:skip=CKV_AZURE_116:The Azure Policy add-on is out of scope for v0.1.
   #checkov:skip=CKV_AZURE_4:Container Insights is out of scope for v0.1. Control plane audit logs go through diagnostic_settings.
   #checkov:skip=CKV_AZURE_117:Disk encryption with a customer-managed key needs a Key Vault the module doesn't own. Platform-managed encryption applies.
@@ -37,7 +44,7 @@ resource "azurerm_kubernetes_cluster" "this" {
   #checkov:skip=CKV_AZURE_232:One system pool in v0.1; user pools are added beside the module.
   # False positives when checkov scans an example and can't resolve values passed
   # through the module (the root module passes both):
-  #checkov:skip=CKV_AZURE_6:Authorized ranges are required; an empty list or /0 is refused at plan time (variables.tf, tests/refusals.tftest.hcl).
+  #checkov:skip=CKV_AZURE_6:Authorized ranges are required for a public API server (an empty list or /0 is refused at plan time), and a private one has no public endpoint (variables.tf, tests/refusals.tftest.hcl).
   #checkov:skip=CKV_AZURE_168:max_pods defaults to 110 (variables.tf).
 
   name                = var.name
@@ -115,12 +122,16 @@ resource "azurerm_kubernetes_cluster" "this" {
     vnet_subnet_id       = var.vnet_subnet_id
     zones                = length(var.default_node_pool.zones) > 0 ? var.default_node_pool.zones : null
 
+    # Null keeps overlay. Set, pods get VNet addresses from this subnet (ADR 004).
+    pod_subnet_id = var.pod_subnet_id
+
     # Set explicitly: the default can be a 128 GB Premium disk, and the size can't be
     # changed once the pool exists.
     os_disk_type    = var.default_node_pool.os_disk_type
     os_disk_size_gb = var.default_node_pool.os_disk_size_gb
 
-    # With overlay, pods don't use VNet addresses, so this only caps pods per node.
+    # With overlay this only caps pods per node. With a pod subnet each pod also takes
+    # a VNet address, so size the pod subnet for nodes x max_pods.
     max_pods = var.default_node_pool.max_pods
 
     # When a change needs new nodes, AKS replaces the pool through a temporary one
@@ -144,10 +155,11 @@ resource "azurerm_kubernetes_cluster" "this" {
   # ---- network (plugin, mode, data plane and policy fixed: docs/interface.md)
 
   network_profile {
-    # Overlay: pods get addresses from pod_cidr, a private range outside the VNet.
-    # Traffic leaving the cluster takes the node's address.
+    # Overlay (default): pods get addresses from pod_cidr, a private range outside the
+    # VNet, and traffic leaving the cluster takes the node's address. With
+    # pod_subnet_id, no mode: pods use real addresses from that subnet (ADR 004).
     network_plugin      = "azure"
-    network_plugin_mode = "overlay"
+    network_plugin_mode = local.network_plugin_mode
 
     # Cilium moves the packets with eBPF and enforces network policy (the default
     # engine accepts a NetworkPolicy and ignores it). Set at creation: changing it
@@ -156,7 +168,7 @@ resource "azurerm_kubernetes_cluster" "this" {
     network_data_plane = "cilium"
     network_policy     = "cilium"
 
-    pod_cidr       = var.network.pod_cidr
+    pod_cidr       = local.pod_cidr
     service_cidr   = var.network.service_cidr
     dns_service_ip = var.network.dns_service_ip
 
@@ -164,16 +176,31 @@ resource "azurerm_kubernetes_cluster" "this" {
     load_balancer_sku = "standard"
   }
 
-  # The API server is public. It accepts direct connections only from these ranges
-  # (never empty: variables.tf).
-  api_server_access_profile {
-    authorized_ip_ranges = var.api_server_authorized_ip_ranges
+  # ---- API server: public with authorized ranges (default), or private (ADR 005)
+
+  # Public: it accepts direct connections only from these ranges (never empty for a
+  # public cluster: variables.tf). Private: no block, because the ranges only apply to
+  # a public endpoint and the module refuses them.
+  dynamic "api_server_access_profile" {
+    for_each = var.private_cluster == null ? [1] : []
+    content {
+      authorized_ip_ranges = var.api_server_authorized_ip_ranges
+    }
   }
 
-  # az aks command invoke goes through the Azure API, so the ranges above don't limit
-  # it. Always set, because azurerm's default is true.
+  # Private: the API server gets a private endpoint in the node subnet, and a private
+  # DNS zone (AKS's own, or yours) resolves its name on linked networks.
+  private_cluster_enabled = var.private_cluster != null
+  private_dns_zone_id     = local.private_dns_zone_id
+
+  # Never a public DNS name for a private API server: it would only advertise the
+  # cluster. Always set (azurerm's default is the same, false), so the plan says so.
+  private_cluster_public_fqdn_enabled = false
+
+  # az aks command invoke goes through the Azure API, so neither the ranges above nor
+  # a private endpoint limit it. Always set, because azurerm's default is true.
   run_command_enabled = var.run_command_enabled
 
-  # A module-created identity must hold its subnet role before AKS checks the subnet.
-  depends_on = [azurerm_role_assignment.cluster_subnet]
+  # A module-created identity must hold its subnet roles before AKS checks the subnets.
+  depends_on = [azurerm_role_assignment.cluster_subnet, azurerm_role_assignment.cluster_pod_subnet]
 }

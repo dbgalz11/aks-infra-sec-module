@@ -1,17 +1,18 @@
 # Integration tests (by hand, outside CI)
 
-The unit tests in `tests/` prove what Terraform will ask Azure for. Only a real cluster proves Azure accepts it and that the protections hold. The maintainer runs both tests below in their own subscription before each release, never in CI ([ADR 003](../../docs/adr/003-testing-strategy.md)).
+The unit tests in `tests/` prove what Terraform will ask Azure for. Only a real cluster proves Azure accepts it and that the protections hold. The maintainer runs the tests below in their own subscription before each release, never in CI ([ADR 003](../../docs/adr/003-testing-strategy.md)).
 
 | Test | Setup | Proves | Time |
 | --- | --- | --- | --- |
 | [1](#test-1-the-minimal-example) | `examples/minimal/` | The defaults, as a new caller gets them | Under an hour |
 | [2](#test-2-everything-else) | `tests/integration/full/` | A module-created identity on your own subnet, alerts, the audit filter, the namespace baseline | About 5 hours, mostly waiting |
+| [3](#test-3-private-api-server-and-pod-subnet-v02) | `tests/integration/private-flat/` | A private API server with no public name, pods on a pod subnet, a passed identity, the manifests on both | About 1–2 hours |
 
 **If a `.tf`, `.kql` or manifest changes after a test, rerun the tests it affects.** Record the date, the Terraform, azurerm, Kubernetes and `kubectl` versions, and each result in the release notes. Record failures too.
 
 ## Before you start
 
-- **Both tests create a public IP and a virtual network,** which some subscriptions refuse by policy. In test 1 both are in the node resource group AKS creates, and in test 2 the public IP is. An exemption on your own resource group doesn't cover that group. Use a subscription where they're allowed.
+- **Tests 1 and 2 create a public IP and a virtual network,** which some subscriptions refuse by policy. In test 1 both are in the node resource group AKS creates, and in test 2 the public IP is. An exemption on your own resource group doesn't cover that group. Use a subscription where they're allowed.
 - **Register the resource providers.** azurerm 5 registers none by default, and a new subscription may not have them all. The tests use `Microsoft.ContainerService`, `Microsoft.Compute`, `Microsoft.Network`, `Microsoft.ManagedIdentity`, `Microsoft.OperationalInsights` and `Microsoft.Insights`. For each one, this should print `Registered`:
 
   ```bash
@@ -199,3 +200,53 @@ Run the probes **before and after** applying the baseline. A connection that nev
     - [ ] It shows **No changes**.
 14. Run `terraform destroy`. It pauses for about 2 minutes after the workspace is deleted: that's the filter's destroy wait (`destroy_wait_seconds`).
     - [ ] It finishes in one run, with no `409`, and the test's resource group and the node resource group are both gone.
+
+## Test 3: private API server and pod subnet (v0.2)
+
+**Not run yet.** Written for v0.2 and planned offline (`tests/examples.tftest.hcl`). The first run's results go in the release notes, failures included.
+
+**You need a way in.** A private API server answers only inside its VNet, and the module keeps run command off. This setup can create Azure Bastion (Standard, native client tunneling) with `bastion_enabled = true`. It costs by the hour while it exists. A VPN or peering you already have into the test VNet works too: then leave Bastion off. `terraform apply` and `terraform destroy` don't need the way in. Only `kubectl` does.
+
+### Build
+
+1. In `tests/integration/private-flat/`, copy `terraform.tfvars.example` to `terraform.tfvars`. Set a group you're in, and `bastion_enabled = true` unless you have your own way in. There are no authorized ranges: the module refuses them for a private cluster.
+2. Run `terraform init` and `terraform apply`.
+   - [ ] The cluster creates with the passed identity. If AKS refuses for missing rights on a subnet, the VNet or the DNS zone link, that's a finding: record the error without IDs.
+
+### Check the API server is private
+
+3. These read Azure Resource Manager, so they work from anywhere:
+
+   ```bash
+   az aks show -g <resource group> -n <cluster> --query "{private:apiServerAccessProfile.enablePrivateCluster, publicName:apiServerAccessProfile.enablePrivateClusterPublicFqdn, fqdn:fqdn, privateFqdn:privateFqdn, zone:apiServerAccessProfile.privateDnsZone}" -o json
+   ```
+
+   - [ ] `private` is `true`, `publicName` is `false`, and `fqdn` is empty or null.
+   - [ ] `privateFqdn` is set, and `zone` is `system`.
+   - [ ] `terraform output private_fqdn` matches `privateFqdn`.
+4. Run the `az aks get-credentials` command from the output. Then, **without** the way in:
+   - [ ] `kubectl get nodes` fails: the name doesn't resolve, or the connection times out. That's the point. Record which.
+5. Open the way in. With Bastion, Microsoft documents `az aks bastion` (Microsoft Learn, "Connect to AKS private cluster by using Azure Bastion"), with the Bastion ID from `terraform output bastion_id`. Microsoft's example uses `--admin`, which this module refuses. **Whether it works with an Entra kubeconfig hasn't been tested:** record what you used.
+   - [ ] Through it, as a member of the admin group, `kubectl get nodes` works.
+
+### Check everything else, through the way in
+
+6. Apply the IMDS rule before any workload:
+
+   ```bash
+   kubectl apply -f ../../../manifests/deny-imds.yaml
+   ```
+
+7. Check:
+   - [ ] **Pods use the pod subnet.** In `kubectl get pods -A -o wide`, every pod that isn't `hostNetwork` has an address in `10.40.1.0/24`. hostNetwork pods show node addresses, in `10.40.0.0/24`.
+   - [ ] IMDS: `000` from a normal pod, `200` from a hostNetwork pod. Use the same two commands as test 1.
+   - [ ] Run command is off, and refused with the error test 1 recorded.
+   - [ ] The namespace baseline blocks incoming traffic and outbound HTTP, and allows outbound HTTPS. Use the same probes as [test 2](#check-the-namespace-baseline), before and after applying it.
+
+### Finish
+
+8. Close the way in. Run `terraform plan`.
+   - [ ] It shows **No changes**.
+9. Run `terraform destroy`.
+   - [ ] It finishes in one run. The test's resource group (with the Bastion, if you made one) and the node resource group are both gone.
+

@@ -196,3 +196,102 @@ run "refuses_a_null_identity_id" {
   }
   expect_failures = [var.cluster_identity]
 }
+
+# ---------------------------------------------------------------- v0.2: private API server
+
+run "refuses_a_public_cluster_with_no_range_list" {
+  command = plan
+  variables {
+    api_server_authorized_ip_ranges = null
+  }
+  expect_failures = [var.api_server_authorized_ip_ranges]
+}
+
+run "refuses_ranges_on_a_private_cluster" {
+  command = plan
+  variables {
+    cluster_identity = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-identity/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-example" }
+    vnet_subnet_id   = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-network/providers/Microsoft.Network/virtualNetworks/vnet-example/subnets/snet-nodes"
+    private_cluster  = {}
+  }
+  expect_failures = [var.api_server_authorized_ip_ranges]
+}
+
+run "refuses_a_private_cluster_without_a_subnet" {
+  command = plan
+  variables {
+    api_server_authorized_ip_ranges = null
+    cluster_identity                = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-identity/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-example" }
+    private_cluster                 = {}
+  }
+  expect_failures = [var.private_cluster]
+}
+
+run "refuses_a_private_cluster_without_an_identity" {
+  command = plan
+  variables {
+    api_server_authorized_ip_ranges = null
+    vnet_subnet_id                  = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-network/providers/Microsoft.Network/virtualNetworks/vnet-example/subnets/snet-nodes"
+    private_cluster                 = {}
+  }
+  expect_failures = [var.private_cluster]
+}
+
+run "refuses_the_none_zone" {
+  command = plan
+  variables {
+    api_server_authorized_ip_ranges = null
+    cluster_identity                = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-identity/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-example" }
+    vnet_subnet_id                  = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-network/providers/Microsoft.Network/virtualNetworks/vnet-example/subnets/snet-nodes"
+    private_cluster                 = { private_dns_zone_id = "None" }
+  }
+  expect_failures = [var.private_cluster]
+}
+
+run "refuses_a_zone_that_isnt_an_aks_private_zone" {
+  command = plan
+  variables {
+    api_server_authorized_ip_ranges = null
+    cluster_identity                = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-identity/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-example" }
+    vnet_subnet_id                  = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-network/providers/Microsoft.Network/virtualNetworks/vnet-example/subnets/snet-nodes"
+    private_cluster                 = { private_dns_zone_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-dns/providers/Microsoft.Network/privateDnsZones/privatelink.blob.core.windows.net" }
+  }
+  expect_failures = [var.private_cluster]
+}
+
+# ---------------------------------------------------------------- v0.2: pod subnet
+
+run "refuses_a_pod_subnet_without_a_node_subnet" {
+  command = plan
+  variables {
+    pod_subnet_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-network/providers/Microsoft.Network/virtualNetworks/vnet-example/subnets/snet-pods"
+  }
+  expect_failures = [var.pod_subnet_id]
+}
+
+run "refuses_the_node_subnet_as_the_pod_subnet" {
+  command = plan
+  variables {
+    vnet_subnet_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-network/providers/Microsoft.Network/virtualNetworks/vnet-example/subnets/snet-nodes"
+    pod_subnet_id  = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-network/providers/Microsoft.Network/virtualNetworks/vnet-example/subnets/SNET-NODES"
+  }
+  expect_failures = [var.pod_subnet_id]
+}
+
+run "refuses_a_pod_subnet_in_another_vnet" {
+  command = plan
+  variables {
+    vnet_subnet_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-network/providers/Microsoft.Network/virtualNetworks/vnet-example/subnets/snet-nodes"
+    pod_subnet_id  = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-network/providers/Microsoft.Network/virtualNetworks/vnet-other/subnets/snet-pods"
+  }
+  expect_failures = [var.pod_subnet_id]
+}
+
+run "refuses_a_pod_subnet_id_that_isnt_a_subnet" {
+  command = plan
+  variables {
+    vnet_subnet_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-network/providers/Microsoft.Network/virtualNetworks/vnet-example/subnets/snet-nodes"
+    pod_subnet_id  = "snet-pods"
+  }
+  expect_failures = [var.pod_subnet_id]
+}

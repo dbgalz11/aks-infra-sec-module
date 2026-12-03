@@ -92,3 +92,37 @@ run "integration_full_filter_on" {
     error_message = "The second apply must create the filter."
   }
 }
+
+run "integration_private_flat" {
+  command = plan
+
+  module {
+    source = "./tests/integration/private-flat"
+  }
+
+  assert {
+    condition     = length(azurerm_bastion_host.this) == 0
+    error_message = "The way in must be off by default: Bastion costs while it exists."
+  }
+}
+
+run "integration_private_flat_with_bastion" {
+  command = plan
+
+  module {
+    source = "./tests/integration/private-flat"
+  }
+
+  variables {
+    bastion_enabled = true
+  }
+
+  assert {
+    condition = (
+      length(azurerm_bastion_host.this) == 1 &&
+      azurerm_bastion_host.this[0].sku == "Standard" &&
+      azurerm_bastion_host.this[0].tunneling_enabled == true
+    )
+    error_message = "bastion_enabled must create a Standard Bastion with native client tunneling."
+  }
+}
