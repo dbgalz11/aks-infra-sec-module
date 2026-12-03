@@ -104,6 +104,17 @@ run "integration_private_flat" {
     condition     = length(azurerm_bastion_host.this) == 0
     error_message = "The way in must be off by default: Bastion costs while it exists."
   }
+
+  assert {
+    condition = (
+      length(azurerm_subnet.pods.delegation) == 1 &&
+      azurerm_subnet.pods.delegation[0].name == "aks-delegation" &&
+      azurerm_subnet.pods.delegation[0].service_delegation[0].name == "Microsoft.ContainerService/managedClusters" &&
+      toset(azurerm_subnet.pods.delegation[0].service_delegation[0].actions) == toset(["Microsoft.Network/virtualNetworks/subnets/join/action"]) &&
+      length(azurerm_subnet.nodes.delegation) == 0
+    )
+    error_message = "The pod subnet must declare the delegation AKS adds, or later plans try to remove it. The node subnet must stay undelegated."
+  }
 }
 
 run "integration_private_flat_with_bastion" {

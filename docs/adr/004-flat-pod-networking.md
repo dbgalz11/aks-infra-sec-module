@@ -20,6 +20,7 @@ Facts that shape the design:
 - The pod subnet must be in the same VNet as the node subnet, so a bring-your-own node subnet is required.
 - Microsoft documents **Network Contributor on both the node and pod subnets** for the cluster identity, and the node subnet can't be delegated ([Microsoft Learn, "Configure Azure CNI Pod Subnet: dynamic IP allocation"](https://learn.microsoft.com/azure/aks/configure-azure-cni-dynamic-ip-allocation)).
 - Every pod uses a VNet address, so the address space has to be planned.
+- **AKS delegates the pod subnet to itself** once the cluster exists: a delegation named `aks-delegation` to `Microsoft.ContainerService/managedClusters`, with the action `Microsoft.Network/virtualNetworks/subnets/join/action`. Seen in integration test 3 on 2026-12-03, where the second plan tried to remove it. The Microsoft Learn pages above don't describe it; the troubleshooting page for `SubnetIsDelegated` only says not to delegate the node subnet.
 - azurerm 5.15.0 has `default_node_pool.pod_subnet_id`. Checked offline against the provider's schema, 2026-12-03.
 
 ## Decision
@@ -42,6 +43,7 @@ Facts that shape the design:
 - **Firewalls, NSGs and flow logs can see which pod made a connection** inside the VNet and across peerings. Traffic to the internet through the load balancer is still translated.
 - **Address planning becomes the caller's job.** Pods and nodes no longer share a private range, so a pod subnet that's too small stops pods from starting. The interface gives the sizing rule.
 - **The manifests must still hold.** `deny-imds.yaml` and the namespace baseline are Cilium and Kubernetes policies, which don't depend on the addressing mode. That's an assumption until the v0.2 integration test proves it on a real cluster.
+- **The caller's pod subnet must declare the delegation AKS adds.** The subnet belongs to the caller, so the module can't declare it. Without it, every plan after the first shows a change that would remove the delegation. The interface says so next to `pod_subnet_id`, and the integration setup shows the block.
 - **Created identities get one more role assignment,** on the pod subnet. That's a second grant to review on the IAM page, and one more reason to pass your own identity.
 
 ## Alternatives considered
