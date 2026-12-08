@@ -1,0 +1,19 @@
+# Weekly update checks. New versions wait two weeks before Dependabot proposes them.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+
+  - package-ecosystem: terraform
+    directories:
+      - /
+      - /modules/*
+      - /examples/*
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14

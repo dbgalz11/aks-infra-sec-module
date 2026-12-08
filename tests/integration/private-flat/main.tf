@@ -55,6 +55,7 @@ resource "azurerm_subnet" "nodes" {
 }
 
 resource "azurerm_subnet" "pods" {
+  #checkov:skip=CKV2_AZURE_31:Throwaway test setup. Test 3 ran with no NSG on the pod subnet; the node subnet has one.
   name                 = "snet-aks-pods"
   resource_group_name  = azurerm_resource_group.this.name
   virtual_network_name = azurerm_virtual_network.this.name
@@ -156,6 +157,7 @@ module "aks" {
 # rest. Not part of the module: a real caller's network path is their own.
 resource "azurerm_subnet" "bastion" {
   count = var.bastion_enabled ? 1 : 0
+  #checkov:skip=CKV2_AZURE_31:An NSG on AzureBastionSubnet needs the rules Azure Bastion requires; this throwaway setup uses Bastion's own defaults.
 
   # Azure requires exactly this name, and at least /26.
   name                 = "AzureBastionSubnet"
