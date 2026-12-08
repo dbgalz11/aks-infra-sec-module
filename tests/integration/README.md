@@ -203,13 +203,15 @@ Run the probes **before and after** applying the baseline. A connection that nev
 
 ## Test 3: private API server and pod subnet (v0.2)
 
-**Not run yet.** Written for v0.2 and planned offline (`tests/examples.tftest.hcl`). The first run's results go in the release notes, failures included.
+**Run on 2026-12-03; passed on the third attempt.** Attempt 1 was stopped by a policy in the test subscription before any check ran. Attempt 2 passed 19 of 20: the second `terraform plan` wanted to remove the delegation AKS adds to the pod subnet. The fix declares that delegation in this setup. Attempt 3 passed 20 of 20, and the destroy finished in one run (azurerm 5.15.0, Kubernetes 1.36.5).
+
+**Not tested yet:** whether a role narrower than Network Contributor on the VNet is enough for a private cluster's identity. Pass one in `identity_vnet_role` to find out.
 
 **You need a way in.** A private API server answers only inside its VNet, and the module keeps run command off. This setup can create Azure Bastion (Standard, native client tunneling) with `bastion_enabled = true`. It costs by the hour while it exists. A VPN or peering you already have into the test VNet works too: then leave Bastion off. `terraform apply` and `terraform destroy` don't need the way in. Only `kubectl` does.
 
 ### Build
 
-1. In `tests/integration/private-flat/`, copy `terraform.tfvars.example` to `terraform.tfvars`. Set a group you're in, and `bastion_enabled = true` unless you have your own way in. There are no authorized ranges: the module refuses them for a private cluster.
+1. In `tests/integration/private-flat/`, copy `terraform.tfvars.example` to `terraform.tfvars`. Set a group you're in, and `bastion_enabled = true` unless you have your own way in. There are no authorized ranges: the module refuses them for a private cluster. The pod subnet in `main.tf` declares the delegation AKS adds (see `pod_subnet_id` in [interface.md](../../docs/interface.md)); without it, every plan after the first tries to remove it.
 2. Run `terraform init` and `terraform apply`.
    - [ ] The cluster creates with the passed identity. If AKS refuses for missing rights on a subnet, the VNet or the DNS zone link, that's a finding: record the error without IDs.
 
@@ -226,7 +228,7 @@ Run the probes **before and after** applying the baseline. A connection that nev
    - [ ] `terraform output private_fqdn` matches `privateFqdn`.
 4. Run the `az aks get-credentials` command from the output. Then, **without** the way in:
    - [ ] `kubectl get nodes` fails: the name doesn't resolve, or the connection times out. That's the point. Record which.
-5. Open the way in. With Bastion, Microsoft documents `az aks bastion` (Microsoft Learn, "Connect to AKS private cluster by using Azure Bastion"), with the Bastion ID from `terraform output bastion_id`. Microsoft's example uses `--admin`, which this module refuses. **Whether it works with an Entra kubeconfig hasn't been tested:** record what you used.
+5. Open the way in. With Bastion, test 3 used `az network bastion tunnel` (the Bastion ID from `terraform output bastion_id`) to a local port, with a copy of the kubeconfig pointed at that port and TLS still checked against the private name. Microsoft also documents `az aks bastion` (Microsoft Learn, "Connect to AKS private cluster by using Azure Bastion"), but its example uses `--admin`, which this module refuses; it hasn't been tried with an Entra kubeconfig.
    - [ ] Through it, as a member of the admin group, `kubectl get nodes` works.
 
 ### Check everything else, through the way in

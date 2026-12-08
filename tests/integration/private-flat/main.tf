@@ -97,7 +97,7 @@ resource "azurerm_user_assigned_identity" "cluster" {
 
 # The documented rights (Microsoft Learn): Network Contributor on the node and pod
 # subnets, and on the VNet for the private DNS zone link. Whether something narrower
-# is enough is DESIGN.md open question 11: change identity_vnet_role to test it.
+# is enough isn't tested yet: change identity_vnet_role to try it.
 resource "azurerm_role_assignment" "nodes" {
   scope                = azurerm_subnet.nodes.id
   role_definition_name = "Network Contributor"

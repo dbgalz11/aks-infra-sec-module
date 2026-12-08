@@ -6,5 +6,5 @@ cluster_admin_groups = { admins = "00000000-0000-0000-0000-000000000000" }
 bastion_enabled = false
 
 # location           = "eastus2"
-# identity_vnet_role = "Network Contributor" # or a narrower role, for open question 11
+# identity_vnet_role = "Network Contributor" # or a narrower role, to test whether it's enough
 # tags               = { environment = "test" } # if your policies require tags

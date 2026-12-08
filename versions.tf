@@ -6,8 +6,9 @@ terraform {
   required_providers {
     azurerm = {
       source = "hashicorp/azurerm"
-      # 5.13 is the oldest version tested with every setting here. 6.0 may change
-      # arguments, so it stays out until it's tested.
+      # 5.13 is the oldest version tested on a real cluster (v0.1's settings).
+      # v0.2's settings were run on 5.15.0. 6.0 may change arguments, so it
+      # stays out until it's tested.
       version = ">= 5.13, < 6.0"
     }
   }

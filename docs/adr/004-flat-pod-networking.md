@@ -1,6 +1,6 @@
 # 004. Flat pod networking as an optional pod subnet; overlay stays the default
 
-- Status: Proposed (v0.2)
+- Status: Accepted (v0.2)
 - Date: 2026-12-03
 
 ## Context
@@ -42,7 +42,7 @@ Facts that shape the design:
 
 - **Firewalls, NSGs and flow logs can see which pod made a connection** inside the VNet and across peerings. Traffic to the internet through the load balancer is still translated.
 - **Address planning becomes the caller's job.** Pods and nodes no longer share a private range, so a pod subnet that's too small stops pods from starting. The interface gives the sizing rule.
-- **The manifests must still hold.** `deny-imds.yaml` and the namespace baseline are Cilium and Kubernetes policies, which don't depend on the addressing mode. That's an assumption until the v0.2 integration test proves it on a real cluster.
+- **The manifests must still hold.** `deny-imds.yaml` and the namespace baseline are Cilium and Kubernetes policies, which don't depend on the addressing mode. Integration test 3 confirmed it with a pod subnet (2026-12-03): IMDS `000` from a normal pod, `200` from a hostNetwork pod, and the namespace baseline held.
 - **The caller's pod subnet must declare the delegation AKS adds.** The subnet belongs to the caller, so the module can't declare it. Without it, every plan after the first shows a change that would remove the delegation. The interface says so next to `pod_subnet_id`, and the integration setup shows the block.
 - **Created identities get one more role assignment,** on the pod subnet. That's a second grant to review on the IAM page, and one more reason to pass your own identity.
 

@@ -1,6 +1,6 @@
 # 005. Private access: an optional classic private cluster; VNet Integration later
 
-- Status: Proposed (v0.2)
+- Status: Accepted (v0.2)
 - Date: 2026-12-03
 
 ## Context

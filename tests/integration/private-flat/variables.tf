@@ -21,7 +21,7 @@ variable "cluster_admin_groups" {
 }
 
 variable "identity_vnet_role" {
-  description = "The role the cluster's identity gets on the VNet, for the private DNS zone link. Network Contributor is what Microsoft documents; pass a narrower role (name or definition ID) to test DESIGN.md open question 11."
+  description = "The role the cluster's identity gets on the VNet, for the private DNS zone link. Network Contributor is what Microsoft documents; pass a narrower role (name or definition ID) to test whether it's enough (not tested yet)."
   type        = string
   default     = "Network Contributor"
 }
