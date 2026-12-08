@@ -47,12 +47,15 @@ jobs:
         with:
           terraform_version: ${{ matrix.terraform }}
           terraform_wrapper: false
+      # The test files use override_during (Terraform 1.11), which 1.9 can't parse even
+      # with -no-tests, so both commands point at a test directory that doesn't exist.
+      # The test job covers the tests.
       - name: Validate the root, both submodules and both examples
         run: |
           for dir in . modules/workload-identity modules/workspace-audit-filter examples/minimal examples/hub-spoke-udr; do
             echo "::group::${dir}"
-            terraform -chdir="${dir}" init -backend=false -input=false
-            terraform -chdir="${dir}" validate -no-tests
+            terraform -chdir="${dir}" init -backend=false -input=false -test-directory=.no-tests
+            terraform -chdir="${dir}" validate -no-tests -test-directory=.no-tests
             echo "::endgroup::"
           done
 
