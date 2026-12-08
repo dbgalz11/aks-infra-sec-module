@@ -46,7 +46,7 @@ The module is distributed through GitHub, not the Terraform Registry. Pin a rele
 
 ```hcl
 module "aks" {
-  source = "github.com/<owner>/aks-infra-sec-module?ref=v0.2.0"
+  source = "github.com/dbgalz11/aks-infra-sec-module?ref=v0.2.0"
 
   name                            = "aks-example"
   resource_group_name             = "rg-aks-example"
